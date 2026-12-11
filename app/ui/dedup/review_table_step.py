@@ -52,7 +52,7 @@ class ReviewTableStep(QWidget):
         # 统计指标小卡片
         self.lbl_stats_badge = QLabel("重复组: 0 | 可释放: 0 B | 冲突: 0")
         self.lbl_stats_badge.setStyleSheet(
-            "background-color: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; "
+            "background-color: #FFF3E6; color: #D96B16; border: 1px solid #FCD8B6; "
             "border-radius: 6px; padding: 6px 14px; font-weight: bold; font-size: 12px;"
         )
         top_bar.addWidget(self.lbl_stats_badge)
@@ -78,7 +78,7 @@ class ReviewTableStep(QWidget):
         bottom_bar = QHBoxLayout()
         self.btn_back = QPushButton("⬅️ 重新选择")
         self.btn_back.setFixedHeight(34)
-        self.btn_back.setStyleSheet("background-color: #f1f5f9; color: #475569; border: 1px solid #cbd5e1; border-radius: 6px; padding: 0 14px;")
+        self.btn_back.setStyleSheet("background-color: #F4F4F6; color: #3F3F46; border: 1px solid #E4E4E8; border-radius: 8px; padding: 0 14px;")
         self.btn_back.clicked.connect(self.back_to_select.emit)
         bottom_bar.addWidget(self.btn_back)
 
@@ -89,26 +89,26 @@ class ReviewTableStep(QWidget):
 
         btn_batch_primary = QPushButton("保留主源正本")
         btn_batch_primary.setFixedHeight(28)
-        btn_batch_primary.setStyleSheet("border: 1px solid #cbd5e1; border-radius: 4px; padding: 0 8px; font-size: 11px;")
+        btn_batch_primary.setStyleSheet("background-color: #F4F4F6; color: #27272A; border: 1px solid #E4E4E8; border-radius: 6px; padding: 0 10px; font-size: 11.5px;")
         btn_batch_primary.clicked.connect(lambda: self._apply_quick_preset("primary"))
         bottom_bar.addWidget(btn_batch_primary)
 
         btn_batch_newest = QPushButton("保留最新文件")
         btn_batch_newest.setFixedHeight(28)
-        btn_batch_newest.setStyleSheet("border: 1px solid #cbd5e1; border-radius: 4px; padding: 0 8px; font-size: 11px;")
+        btn_batch_newest.setStyleSheet("background-color: #F4F4F6; color: #27272A; border: 1px solid #E4E4E8; border-radius: 6px; padding: 0 10px; font-size: 11.5px;")
         btn_batch_newest.clicked.connect(lambda: self._apply_quick_preset("newest"))
         bottom_bar.addWidget(btn_batch_newest)
 
         btn_batch_oldest = QPushButton("保留最早文件")
         btn_batch_oldest.setFixedHeight(28)
-        btn_batch_oldest.setStyleSheet("border: 1px solid #cbd5e1; border-radius: 4px; padding: 0 8px; font-size: 11px;")
+        btn_batch_oldest.setStyleSheet("background-color: #F4F4F6; color: #27272A; border: 1px solid #E4E4E8; border-radius: 6px; padding: 0 10px; font-size: 11.5px;")
         btn_batch_oldest.clicked.connect(lambda: self._apply_quick_preset("oldest"))
         bottom_bar.addWidget(btn_batch_oldest)
 
         bottom_bar.addSpacing(10)
         self.btn_ai_diff = QPushButton("🤖 AI 多版本语义比对与保留建议...")
         self.btn_ai_diff.setFixedHeight(28)
-        self.btn_ai_diff.setStyleSheet("background-color: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; border-radius: 4px; padding: 0 10px; font-size: 11px; font-weight: bold;")
+        self.btn_ai_diff.setStyleSheet("background-color: #FFF3E6; color: #D96B16; border: 1px solid #FCD8B6; border-radius: 6px; padding: 0 12px; font-size: 11.5px; font-weight: 600;")
         self.btn_ai_diff.clicked.connect(self._open_ai_version_diff)
         bottom_bar.addWidget(self.btn_ai_diff)
 
@@ -116,7 +116,7 @@ class ReviewTableStep(QWidget):
 
         self.btn_next = QPushButton("下一步: 制定融合策略与预检 ➔")
         self.btn_next.setFixedHeight(36)
-        self.btn_next.setStyleSheet("background-color: #2563eb; color: white; font-weight: bold; border-radius: 6px; padding: 0 20px; font-size: 13px;")
+        self.btn_next.setStyleSheet("background-color: #F08328; color: #FFFFFF; border: none; font-weight: 700; border-radius: 9px; padding: 0 22px; font-size: 13.5px;")
         self.btn_next.clicked.connect(self._on_next_clicked)
         bottom_bar.addWidget(self.btn_next)
 

@@ -66,12 +66,12 @@ class ScanProgressStep(QWidget):
 
         # 状态卡片容器
         card = QFrame()
-        card.setStyleSheet("QFrame { background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 16px; }")
+        card.setStyleSheet("QFrame { background-color: #FFFFFF; border: 1px solid #EAEAEF; border-radius: 14px; padding: 16px; }")
         card_layout = QVBoxLayout(card)
         card_layout.setSpacing(14)
 
         self.lbl_phase = QLabel("正在准备扫描...")
-        self.lbl_phase.setStyleSheet("font-size: 14px; font-weight: bold; color: #2563eb;")
+        self.lbl_phase.setStyleSheet("font-size: 14px; font-weight: 700; color: #D96B16;")
         card_layout.addWidget(self.lbl_phase)
 
         self.progress_bar = QProgressBar()
@@ -79,8 +79,8 @@ class ScanProgressStep(QWidget):
         self.progress_bar.setValue(0)
         self.progress_bar.setFixedHeight(18)
         self.progress_bar.setStyleSheet(
-            "QProgressBar { background-color: #e2e8f0; border-radius: 9px; text-align: center; font-size: 11px; }"
-            "QProgressBar::chunk { background-color: #3b82f6; border-radius: 9px; }"
+            "QProgressBar { background-color: #ECECEF; border: none; border-radius: 7px; text-align: center; font-size: 11px; color: #18181B; }"
+            "QProgressBar::chunk { background-color: #F08328; border-radius: 7px; }"
         )
         card_layout.addWidget(self.progress_bar)
 

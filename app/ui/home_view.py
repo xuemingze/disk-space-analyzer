@@ -1,6 +1,10 @@
 import os
+import re
+import json
+import shutil
 import string
 import subprocess
+from datetime import datetime
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 
@@ -9,9 +13,10 @@ from PySide6.QtWidgets import (
     QProgressBar, QTabWidget, QFileDialog, QMessageBox,
     QCheckBox, QListWidget, QListWidgetItem, QLineEdit,
     QGroupBox, QFrame, QTextEdit, QRadioButton, QButtonGroup,
-    QInputDialog
+    QInputDialog, QStackedWidget, QScrollArea, QSizePolicy
 )
-from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtCore import Qt, QThread, Signal, QSize
+from PySide6.QtGui import QCursor
 
 from app.config import app_config
 from app.core.scanner import ScanWorker
@@ -20,6 +25,14 @@ from app.core.ai_service import AIService
 from app.core.reporter import ReportExporter
 from app.core.task_manager import global_task_manager, TaskType, TaskStatus
 from app.ui.components.stat_cards import StatCardsRow
+from app.ui.components.overview_widgets import (
+    DiskOverviewCard,
+    OverviewMetricCard,
+    TopReclaimableListCard,
+    create_emblem_label,
+    _format_gb,
+)
+from app.ui.icons import get_svg_icon
 from app.ui.components.chart_widget import SpaceDistributionChartWidget
 from app.ui.components.data_table import FileDataGridWidget
 from app.ui.components.migration_dialog import MigrationDialog
@@ -95,9 +108,12 @@ class AIWorker(QThread):
 
 class HomeView(QWidget):
     """
-    主控扫描与分阶段全景呈现页面 (Home)
+    主控扫描与分阶段全景呈现页面 (Home)：
+    双视图融合：Purrge 风格「概览仪表盘」 + 折叠高级扫描配置 + 完整「结果审查工作台」
     """
     navigate_to_organizer = Signal(str)
+    navigate_to_settings = Signal()
+    disk_summary_updated = Signal(str, object)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -107,172 +123,420 @@ class HomeView(QWidget):
         self.scan_task_id: Optional[str] = None
         self.ai_worker: Optional[AIWorker] = None
         self._archived_files_backup = {}
-        
+        self._last_scan_time_str: str = ""
+
         self.init_ui()
-        
+        self.refresh_overview_metadata()
+
         from app.core.events import event_bus
         event_bus.files_state_changed.connect(self.on_global_files_changed, Qt.QueuedConnection)
         event_bus.report_updated.connect(self.on_global_report_updated, Qt.QueuedConnection)
 
     def init_ui(self):
-        main_layout = QVBoxLayout(self)
-        main_layout.setContentsMargins(20, 15, 20, 15)
-        main_layout.setSpacing(12)
+        root_layout = QVBoxLayout(self)
+        root_layout.setContentsMargins(0, 0, 0, 0)
+        root_layout.setSpacing(0)
 
-        # 1. 顶部控制与配置面板
+        # 内部双模式路由栈：0 = 概览仪表盘, 1 = 结果审查工作台
+        self.mode_stack = QStackedWidget()
+        root_layout.addWidget(self.mode_stack)
+
+        # =====================================================================
+        # 模式 0：Purrge 风格「概览仪表盘」（可平滑滚动）
+        # =====================================================================
+        self.overview_scroll = QScrollArea()
+        self.overview_scroll.setWidgetResizable(True)
+        self.overview_scroll.setFrameShape(QFrame.NoFrame)
+
+        overview_container = QWidget()
+        overview_layout = QVBoxLayout(overview_container)
+        overview_layout.setContentsMargins(34, 28, 34, 32)
+        overview_layout.setSpacing(16)
+
+        # 0.1 页面标题与磁盘摘要副标
+        header_box = QVBoxLayout()
+        header_box.setSpacing(4)
+
+        title_row = QHBoxLayout()
+        self.overview_title_lbl = QLabel("概览")
+        self.overview_title_lbl.setStyleSheet("font-size: 26px; font-weight: 700; color: #18181B;")
+        title_row.addWidget(self.overview_title_lbl)
+        title_row.addStretch()
+
+        self.header_review_btn = QPushButton("结果审查工作台 →")
+        self.header_review_btn.setProperty("class", "GhostButton")
+        self.header_review_btn.setStyleSheet(
+            "QPushButton { background: transparent; color: #D96B16; border: none; "
+            "font-size: 13px; font-weight: 600; padding: 5px 10px; border-radius: 8px; }"
+            "QPushButton:hover { background: #FFF3E6; }"
+        )
+        self.header_review_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        self.header_review_btn.clicked.connect(lambda: self.show_review_mode())
+        title_row.addWidget(self.header_review_btn)
+        header_box.addLayout(title_row)
+
+        subtitle_row = QHBoxLayout()
+        subtitle_row.setSpacing(4)
+        self.drive_link_btn = QPushButton("本地磁盘 (C:)")
+        self.drive_link_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        self.drive_link_btn.setStyleSheet(
+            "QPushButton { background: transparent; color: #52525B; border: none; "
+            "text-decoration: underline; padding: 0px; font-size: 13px; font-weight: 500; }"
+            "QPushButton:hover { color: #D96B16; }"
+        )
+        self.drive_link_btn.clicked.connect(self.toggle_scan_config_drawer)
+
+        self.overview_subtitle_lbl = QLabel("，共 -- GB，已用 --%")
+        self.overview_subtitle_lbl.setStyleSheet("font-size: 13px; color: #6E6E77;")
+
+        subtitle_row.addWidget(self.drive_link_btn)
+        subtitle_row.addWidget(self.overview_subtitle_lbl)
+        subtitle_row.addStretch()
+        header_box.addLayout(subtitle_row)
+
+        overview_layout.addLayout(header_box)
+
+        # 0.2 分段磁盘空间总览卡片
+        self.disk_overview_card = DiskOverviewCard()
+        overview_layout.addWidget(self.disk_overview_card)
+
+        # 0.3 Hero 扫描引导与实时进度卡片
+        self.hero_card = QFrame()
+        self.hero_card.setObjectName("ScanHeroCard")
+        self.hero_card.setStyleSheet("""
+            QFrame#ScanHeroCard {
+                background-color: #FFFFFF;
+                border: 1px solid #EAEAEF;
+                border-radius: 16px;
+            }
+        """)
+        hero_outer = QVBoxLayout(self.hero_card)
+        hero_outer.setContentsMargins(24, 22, 24, 22)
+        hero_outer.setSpacing(14)
+
+        hero_main_row = QHBoxLayout()
+        hero_main_row.setSpacing(18)
+
+        hero_emblem = create_emblem_label(58, with_shadow=True)
+        hero_main_row.addWidget(hero_emblem, 0, Qt.AlignVCenter)
+
+        hero_text_col = QVBoxLayout()
+        hero_text_col.setSpacing(5)
+        hero_title = QLabel("扫描一下，看看能腾出多少空间")
+        hero_title.setStyleSheet("font-size: 17px; font-weight: 700; color: #18181B;")
+        hero_desc = QLabel(
+            "扫描通常 10 ~ 30 秒，支持分阶段全景深度分析与 AI 智能判别。\n"
+            "只有你勾选确认的才会清理或归档。"
+        )
+        hero_desc.setWordWrap(True)
+        hero_desc.setStyleSheet("font-size: 13px; color: #6E6E77; line-height: 150%;")
+        hero_text_col.addWidget(hero_title)
+        hero_text_col.addWidget(hero_desc)
+        hero_main_row.addLayout(hero_text_col, 1)
+
+        hero_btn_row = QHBoxLayout()
+        hero_btn_row.setSpacing(10)
+
+        self.toggle_config_btn = QPushButton("扫描配置 ▾")
+        self.toggle_config_btn.setProperty("class", "SecondaryButton")
+        self.toggle_config_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        self.toggle_config_btn.setMinimumHeight(36)
+        self.toggle_config_btn.clicked.connect(self.toggle_scan_config_drawer)
+
+        self.open_review_btn = QPushButton("上次结果")
+        self.open_review_btn.setProperty("class", "SecondaryButton")
+        self.open_review_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        self.open_review_btn.setMinimumHeight(36)
+        self.open_review_btn.clicked.connect(lambda: self.show_review_mode())
+
+        self.start_scan_btn = QPushButton("扫描")
+        self.start_scan_btn.setProperty("class", "PrimaryButton")
+        self.start_scan_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        self.start_scan_btn.setMinimumWidth(84)
+        self.start_scan_btn.setMinimumHeight(36)
+        self.start_scan_btn.setStyleSheet(
+            "QPushButton { background-color: #F08328; color: #FFFFFF; border: none; "
+            "border-radius: 9px; font-size: 13.5px; font-weight: 700; padding: 8px 22px; }"
+            "QPushButton:hover { background-color: #DF721A; }"
+            "QPushButton:pressed { background-color: #C86212; }"
+            "QPushButton:disabled { background-color: #F4C396; color: #FFFFFF; }"
+        )
+        self.start_scan_btn.clicked.connect(self.start_scan)
+
+        hero_btn_row.addWidget(self.toggle_config_btn)
+        hero_btn_row.addWidget(self.open_review_btn)
+        hero_btn_row.addWidget(self.start_scan_btn)
+        hero_main_row.addLayout(hero_btn_row)
+
+        hero_outer.addLayout(hero_main_row)
+
+        # 扫描实时进度与控制条（平时紧凑隐藏，扫描启动后平滑展开）
+        self.scan_progress_strip = QFrame()
+        self.scan_progress_strip.setObjectName("ScanProgressStrip")
+        self.scan_progress_strip.setStyleSheet("""
+            QFrame#ScanProgressStrip {
+                background-color: #FAFAFB;
+                border: 1px solid #EFEFF3;
+                border-radius: 10px;
+            }
+        """)
+        progress_layout = QVBoxLayout(self.scan_progress_strip)
+        progress_layout.setContentsMargins(14, 10, 14, 10)
+        progress_layout.setSpacing(6)
+
+        status_info_layout = QHBoxLayout()
+        status_info_layout.setSpacing(10)
+        self.phase_label = QLabel("就绪 - 点击「扫描」启动分阶段全景深度扫描")
+        self.phase_label.setStyleSheet("color: #D96B16; font-weight: 600; font-size: 12.5px;")
+        self.speed_label = QLabel("")
+        self.speed_label.setStyleSheet("color: #1E9E5A; font-size: 12px; font-weight: 600;")
+        self.current_path_label = QLabel("")
+        self.current_path_label.setStyleSheet("color: #8E8E96; font-size: 11.5px;")
+
+        status_info_layout.addWidget(self.phase_label)
+        status_info_layout.addWidget(self.speed_label)
+        status_info_layout.addStretch()
+        status_info_layout.addWidget(self.current_path_label)
+
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.setValue(0)
+        self.progress_bar.setVisible(False)
+
+        ctrl_row = QHBoxLayout()
+        ctrl_row.setSpacing(8)
+        ctrl_row.addWidget(self.progress_bar, 1)
+
+        self.pause_scan_btn = QPushButton("暂停")
+        self.pause_scan_btn.setProperty("class", "SecondaryButton")
+        self.pause_scan_btn.setEnabled(False)
+        self.pause_scan_btn.clicked.connect(self.toggle_pause_scan)
+
+        self.stop_scan_btn = QPushButton("取消")
+        self.stop_scan_btn.setProperty("class", "SoftDangerButton")
+        self.stop_scan_btn.setEnabled(False)
+        self.stop_scan_btn.clicked.connect(self.stop_scan)
+
+        self.task_center_btn = QPushButton("任务管理")
+        self.task_center_btn.setProperty("class", "SecondaryButton")
+        self.task_center_btn.clicked.connect(self.open_task_manager)
+
+        ctrl_row.addWidget(self.pause_scan_btn)
+        ctrl_row.addWidget(self.stop_scan_btn)
+        ctrl_row.addWidget(self.task_center_btn)
+
+        progress_layout.addLayout(status_info_layout)
+        progress_layout.addLayout(ctrl_row)
+
+        self.scan_progress_strip.setVisible(False)
+        hero_outer.addWidget(self.scan_progress_strip)
+
+        overview_layout.addWidget(self.hero_card)
+
+        # 0.4 折叠式高级扫描配置抽屉（保留所有原生配置控件，默认折叠保持极简）
         top_card = QFrame()
+        top_card.setObjectName("ScanConfigDrawer")
         top_card.setProperty("class", "CardFrame")
+        top_card.setStyleSheet("""
+            QFrame#ScanConfigDrawer {
+                background-color: #FFFFFF;
+                border: 1px solid #EAEAEF;
+                border-radius: 14px;
+            }
+        """)
         top_card_layout = QVBoxLayout(top_card)
-        top_card_layout.setContentsMargins(14, 12, 14, 12)
-        top_card_layout.setSpacing(10)
+        top_card_layout.setContentsMargins(20, 16, 20, 16)
+        top_card_layout.setSpacing(12)
 
-        # 第一行: 目标盘符与自定义路径
+        drawer_head = QHBoxLayout()
+        drawer_title = QLabel("高级扫描配置")
+        drawer_title.setStyleSheet("font-size: 14px; font-weight: 700; color: #18181B;")
+        drawer_sub = QLabel("自定义目标盘符、追加目录、默认归档路径与扫描引擎策略")
+        drawer_sub.setStyleSheet("font-size: 12px; color: #8E8E96;")
+        drawer_close = QPushButton("收起 ▴")
+        drawer_close.setProperty("class", "GhostButton")
+        drawer_close.clicked.connect(self.toggle_scan_config_drawer)
+        drawer_head.addWidget(drawer_title)
+        drawer_head.addWidget(drawer_sub)
+        drawer_head.addStretch()
+        drawer_head.addWidget(drawer_close)
+        top_card_layout.addLayout(drawer_head)
+
+        # 第一行: 目标盘符与归档目录
         target_row = QHBoxLayout()
         target_row.setSpacing(12)
 
-        # 盘符多选
-        drive_box = QGroupBox("📍 扫描目标盘符")
+        drive_box = QGroupBox("扫描目标盘符")
         drive_layout = QHBoxLayout(drive_box)
-        drive_layout.setContentsMargins(8, 8, 8, 8)
+        drive_layout.setContentsMargins(10, 8, 10, 8)
+        drive_layout.setSpacing(12)
         self.drive_checkboxes: List[QCheckBox] = []
-        
+
         available_drives = self.get_available_drives()
         for d in available_drives:
             chk = QCheckBox(f"{d} 盘")
-            if d.upper() == "C":
+            if d.upper() == "C:":
                 chk.setChecked(True)
+            chk.stateChanged.connect(self.refresh_overview_metadata)
             self.drive_checkboxes.append(chk)
             drive_layout.addWidget(chk)
-            
+        drive_layout.addStretch()
         target_row.addWidget(drive_box, 1)
 
-        # 归档目录配置
-        archive_box = QGroupBox("📦 默认归档/迁移基准目录")
+        archive_box = QGroupBox("默认归档 / 迁移基准目录")
         archive_layout = QHBoxLayout(archive_box)
-        archive_layout.setContentsMargins(8, 8, 8, 8)
-        
+        archive_layout.setContentsMargins(10, 8, 10, 8)
+        archive_layout.setSpacing(8)
+
         self.archive_input = QLineEdit()
         self.archive_input.setText(app_config.get("archive_dir", default="D:/归档备份"))
         self.archive_input.setPlaceholderText("选择用于存放归档文件的目录...")
-        self.archive_btn = QPushButton("📁 浏览...")
+        self.archive_btn = QPushButton("浏览...")
         self.archive_btn.setProperty("class", "SecondaryButton")
         self.archive_btn.clicked.connect(self.browse_archive_dir)
-        
+
         archive_layout.addWidget(self.archive_input, 1)
         archive_layout.addWidget(self.archive_btn)
         target_row.addWidget(archive_box, 1)
 
         top_card_layout.addLayout(target_row)
 
-        # 第二行: 自定义文件夹列表与扫描选项
+        # 第二行: 自定义文件夹列表与引擎选项
         options_row = QHBoxLayout()
         options_row.setSpacing(12)
 
-        # 自定义追加扫描
-        custom_folder_box = QGroupBox("📂 自定义追加扫描路径")
+        custom_folder_box = QGroupBox("自定义追加扫描路径")
         custom_folder_layout = QHBoxLayout(custom_folder_box)
-        custom_folder_layout.setContentsMargins(8, 8, 8, 8)
-        
+        custom_folder_layout.setContentsMargins(10, 8, 10, 8)
+        custom_folder_layout.setSpacing(8)
+
         self.custom_paths_list = QListWidget()
-        self.add_folder_btn = QPushButton("➕ 添加目录")
+        self.custom_paths_list.setMaximumHeight(78)
+        self.add_folder_btn = QPushButton("添加目录")
         self.add_folder_btn.setProperty("class", "SecondaryButton")
         self.add_folder_btn.clicked.connect(self.add_custom_folder)
-        self.del_folder_btn = QPushButton("➖ 移除")
+        self.del_folder_btn = QPushButton("移除")
         self.del_folder_btn.setProperty("class", "SecondaryButton")
         self.del_folder_btn.clicked.connect(self.remove_custom_folder)
-        
+
         custom_folder_layout.addWidget(self.custom_paths_list, 1)
         custom_folder_layout.addWidget(self.add_folder_btn)
         custom_folder_layout.addWidget(self.del_folder_btn)
         options_row.addWidget(custom_folder_box, 2)
 
-        # 引擎选项
-        scan_opt_box = QGroupBox("⚙️ 引擎选项")
+        scan_opt_box = QGroupBox("引擎选项")
         scan_opt_layout = QHBoxLayout(scan_opt_box)
-        scan_opt_layout.setContentsMargins(8, 8, 8, 8)
-        
+        scan_opt_layout.setContentsMargins(10, 8, 10, 8)
+        scan_opt_layout.setSpacing(14)
+
         self.chk_dup_detect = QCheckBox("分块哈希查重")
         self.chk_dup_detect.setChecked(True)
         self.chk_skip_system = QCheckBox("保护系统核心目录")
         self.chk_skip_system.setChecked(True)
-        
+
         scan_opt_layout.addWidget(self.chk_dup_detect)
         scan_opt_layout.addWidget(self.chk_skip_system)
+        scan_opt_layout.addStretch()
         options_row.addWidget(scan_opt_box, 1)
 
-        # 操作控制按钮
-        action_btn_box = QHBoxLayout()
-        self.start_scan_btn = QPushButton("🚀 启动分阶段扫描")
-        self.start_scan_btn.setStyleSheet("font-size: 13px; font-weight: bold;")
-        self.start_scan_btn.clicked.connect(self.start_scan)
-        
-        self.pause_scan_btn = QPushButton("⏸️ 暂停")
-        self.pause_scan_btn.setProperty("class", "SecondaryButton")
-        self.pause_scan_btn.setEnabled(False)
-        self.pause_scan_btn.clicked.connect(self.toggle_pause_scan)
-
-        self.stop_scan_btn = QPushButton("⏹️ 取消")
-        self.stop_scan_btn.setProperty("class", "DangerButton")
-        self.stop_scan_btn.setEnabled(False)
-        self.stop_scan_btn.clicked.connect(self.stop_scan)
-        self.task_center_btn = QPushButton("⚡ 任务管理")
-        self.task_center_btn.setStyleSheet("background-color: #4F46E5; border-color: #6366F1; font-weight: bold;")
-        self.task_center_btn.clicked.connect(self.open_task_manager)
-        
-        action_btn_box.addWidget(self.start_scan_btn, 2)
-        action_btn_box.addWidget(self.pause_scan_btn, 1)
-        action_btn_box.addWidget(self.stop_scan_btn, 1)
-        action_btn_box.addWidget(self.task_center_btn, 1)
-        options_row.addLayout(action_btn_box, 2)
-
         top_card_layout.addLayout(options_row)
-
-        # 扫描状态与进度条
-        progress_layout = QVBoxLayout()
-        progress_layout.setSpacing(4)
-        
-        status_info_layout = QHBoxLayout()
-        self.phase_label = QLabel("就绪 - 点击启动分阶段全景深度扫描")
-        self.phase_label.setStyleSheet("color: #38BDF8; font-weight: bold;")
-        self.speed_label = QLabel("")
-        self.speed_label.setStyleSheet("color: #10B981; font-size: 11px; font-weight: bold;")
-        self.current_path_label = QLabel("")
-        self.current_path_label.setStyleSheet("color: #64748B; font-size: 11px;")
-        
-        status_info_layout.addWidget(self.phase_label)
-        status_info_layout.addWidget(self.speed_label)
-        status_info_layout.addStretch()
-        status_info_layout.addWidget(self.current_path_label)
-        
-        self.progress_bar = QProgressBar()
-        self.progress_bar.setRange(0, 100)
-        self.progress_bar.setValue(0)
-        self.progress_bar.setVisible(False)
-        
-        progress_layout.addLayout(status_info_layout)
-        progress_layout.addWidget(self.progress_bar)
-        
-        top_card_layout.addLayout(progress_layout)
         self.top_card = top_card
-        main_layout.addWidget(top_card)
+        self.top_card.setVisible(False)  # 默认折叠
+        overview_layout.addWidget(top_card)
 
-        # 2. 统计指标卡片栏
+        # 0.5 三列极简指标卡片（对标参考图：上次扫描 / 已帮你腾出 / AI 引擎）
+        metric_row = QHBoxLayout()
+        metric_row.setSpacing(14)
+
+        self.overview_card_last_scan = OverviewMetricCard(
+            "上次扫描", "尚未扫描", "点击上方「扫描」开始分析"
+        )
+        self.overview_card_reclaimable = OverviewMetricCard(
+            "预计可腾出", "0 GB", "含可直接清理与重复副本", value_color="#1E9E5A"
+        )
+        self.overview_card_ai = OverviewMetricCard(
+            "AI 引擎", "—", "点击配置大模型接口", clickable=True
+        )
+        self.overview_card_ai.clicked.connect(self.navigate_to_settings.emit)
+
+        metric_row.addWidget(self.overview_card_last_scan, 1)
+        metric_row.addWidget(self.overview_card_reclaimable, 1)
+        metric_row.addWidget(self.overview_card_ai, 1)
+        overview_layout.addLayout(metric_row)
+
+        # 0.6 「上次扫描的大头」列表卡片
+        self.top_items_card = TopReclaimableListCard()
+        self.top_items_card.open_review_requested.connect(self.show_review_mode)
+        overview_layout.addWidget(self.top_items_card)
+
+        overview_layout.addStretch()
+        self.overview_scroll.setWidget(overview_container)
+        self.mode_stack.addWidget(self.overview_scroll)
+
+        # =====================================================================
+        # 模式 1：完整「结果审查工作台」（7 大明细标签页 + 批量治理操作栏）
+        # =====================================================================
+        self.review_page = QWidget()
+        main_layout = QVBoxLayout(self.review_page)
+        main_layout.setContentsMargins(24, 18, 24, 16)
+        main_layout.setSpacing(12)
+
+        # 1.1 审查页顶栏（返回概览 + 快捷重扫/配置）
+        self.review_header_bar = QFrame()
+        self.review_header_bar.setObjectName("ReviewHeaderBar")
+        self.review_header_bar.setStyleSheet("QFrame#ReviewHeaderBar { background: transparent; border: none; }")
+        rev_header_layout = QHBoxLayout(self.review_header_bar)
+        rev_header_layout.setContentsMargins(0, 0, 0, 2)
+        rev_header_layout.setSpacing(12)
+
+        self.back_overview_btn = QPushButton(" 返回概览")
+        self.back_overview_btn.setProperty("class", "SecondaryButton")
+        self.back_overview_btn.setIcon(get_svg_icon("arrow_left", color="#27272A", active_color="#18181B", size=15))
+        self.back_overview_btn.setIconSize(QSize(15, 15))
+        self.back_overview_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        self.back_overview_btn.clicked.connect(self.show_overview_mode)
+
+        rev_title_col = QVBoxLayout()
+        rev_title_col.setSpacing(1)
+        rev_title = QLabel("扫描结果审查")
+        rev_title.setStyleSheet("font-size: 18px; font-weight: 700; color: #18181B;")
+        self.review_subtitle_lbl = QLabel("勾选确认后才会执行清理、归档或迁移操作")
+        self.review_subtitle_lbl.setStyleSheet("font-size: 12px; color: #8E8E96;")
+        rev_title_col.addWidget(rev_title)
+        rev_title_col.addWidget(self.review_subtitle_lbl)
+
+        self.review_config_btn = QPushButton("扫描配置")
+        self.review_config_btn.setProperty("class", "SecondaryButton")
+        self.review_config_btn.clicked.connect(self._open_config_from_review)
+
+        self.review_rescan_btn = QPushButton("重新扫描")
+        self.review_rescan_btn.setProperty("class", "PrimaryButton")
+        self.review_rescan_btn.clicked.connect(self._rescan_from_review)
+
+        rev_header_layout.addWidget(self.back_overview_btn)
+        rev_header_layout.addLayout(rev_title_col)
+        rev_header_layout.addStretch()
+        rev_header_layout.addWidget(self.review_config_btn)
+        rev_header_layout.addWidget(self.review_rescan_btn)
+        main_layout.addWidget(self.review_header_bar)
+
+        # 1.2 统计指标卡片栏
         self.stat_cards = StatCardsRow()
         main_layout.addWidget(self.stat_cards)
 
-        # 3. 核心内容标签页
+        # 1.3 核心内容标签页
         self.tabs = QTabWidget()
-        
+
         self.chart_widget = SpaceDistributionChartWidget()
-        self.tabs.addTab(self.chart_widget, "📊 空间全景图与景深分布 (阶段一即显)")
-        
+        self.tabs.addTab(self.chart_widget, "空间全景分布")
+
         self.global_detail_table = FileDataGridWidget(is_selectable=True)
         self.global_detail_table.selection_changed_signal.connect(self.on_redundant_selection_changed)
         self.global_detail_table.migrate_requested_signal.connect(self.open_migration_dialog_for_paths)
         self.global_detail_table.promote_collective_requested.connect(self.on_promote_collective_requested)
         self.global_detail_table.path_edited_signal.connect(self.on_asset_path_edited)
         self.global_detail_table.category_changed_signal.connect(self.on_asset_category_changed)
-        self.tabs.addTab(self.global_detail_table, "📑 全局扫描资产明细 (阶段一即显)")
+        self.tabs.addTab(self.global_detail_table, "全局扫描资产明细")
 
         self.duplicate_table = FileDataGridWidget(is_selectable=True)
         self.duplicate_table.selection_changed_signal.connect(self.on_redundant_selection_changed)
@@ -280,36 +544,36 @@ class HomeView(QWidget):
         self.duplicate_table.promote_collective_requested.connect(self.on_promote_collective_requested)
         self.duplicate_table.path_edited_signal.connect(self.on_asset_path_edited)
         self.duplicate_table.category_changed_signal.connect(self.on_asset_category_changed)
-        self.tabs.addTab(self.duplicate_table, "🔄 重复资产明细 (哈希确认)")
-        
+        self.tabs.addTab(self.duplicate_table, "重复资产明细")
+
         self.releasable_table = FileDataGridWidget(is_selectable=True)
         self.releasable_table.selection_changed_signal.connect(self.on_redundant_selection_changed)
         self.releasable_table.migrate_requested_signal.connect(self.open_migration_dialog_for_paths)
         self.releasable_table.promote_collective_requested.connect(self.on_promote_collective_requested)
         self.releasable_table.path_edited_signal.connect(self.on_asset_path_edited)
         self.releasable_table.category_changed_signal.connect(self.on_asset_category_changed)
-        self.tabs.addTab(self.releasable_table, "🗑️ 可释放资产明细 (规则识别)")
-        
+        self.tabs.addTab(self.releasable_table, "可释放资产明细")
+
         self.top100_table = FileDataGridWidget(is_selectable=True)
         self.top100_table.selection_changed_signal.connect(self.on_redundant_selection_changed)
         self.top100_table.migrate_requested_signal.connect(self.open_migration_dialog_for_paths)
         self.top100_table.promote_collective_requested.connect(self.on_promote_collective_requested)
         self.top100_table.path_edited_signal.connect(self.on_asset_path_edited)
         self.top100_table.category_changed_signal.connect(self.on_asset_category_changed)
-        self.tabs.addTab(self.top100_table, "🏆 全局 Top 100 超大资产 (>300MB) (阶段一即显)")
-        
+        self.tabs.addTab(self.top100_table, "Top 100 超大资产")
+
         self.rollback_tab = RollbackWidget()
-        self.tabs.addTab(self.rollback_tab, "🔙 归档快照与安全回滚 (安全审计)")
-        
+        self.tabs.addTab(self.rollback_tab, "快照与安全回滚")
+
         # AI 深度分析报告
         self.report_widget = QWidget()
         report_widget = self.report_widget
         report_layout = QVBoxLayout(report_widget)
-        report_layout.setContentsMargins(10, 10, 10, 10)
-        report_layout.setSpacing(8)
-        
+        report_layout.setContentsMargins(12, 12, 12, 12)
+        report_layout.setSpacing(10)
+
         report_top_bar = QHBoxLayout()
-        self.gen_ai_report_btn = QPushButton("🤖 重新生成 AI 深度分析报告")
+        self.gen_ai_report_btn = QPushButton("重新生成 AI 深度分析报告")
         self.gen_ai_report_btn.setProperty("class", "SecondaryButton")
         self.gen_ai_report_btn.clicked.connect(self.generate_ai_report)
 
@@ -319,39 +583,41 @@ class HomeView(QWidget):
         self.pause_ai_report_btn.clicked.connect(self.toggle_pause_ai_report)
 
         self.stop_ai_report_btn = QPushButton("⏹️ 停止")
-        self.stop_ai_report_btn.setProperty("class", "DangerButton")
+        self.stop_ai_report_btn.setProperty("class", "SoftDangerButton")
         self.stop_ai_report_btn.setEnabled(False)
         self.stop_ai_report_btn.clicked.connect(self.stop_ai_report)
-        
-        self.export_report_btn = QPushButton("📑 导出 Markdown 报告 (.md)")
+
+        self.export_report_btn = QPushButton("导出 Markdown 报告 (.md)")
         self.export_report_btn.setProperty("class", "SuccessButton")
         self.export_report_btn.clicked.connect(self.export_markdown_report)
-        
+
         report_top_bar.addWidget(self.gen_ai_report_btn)
         report_top_bar.addWidget(self.pause_ai_report_btn)
         report_top_bar.addWidget(self.stop_ai_report_btn)
         report_top_bar.addStretch()
         report_top_bar.addWidget(self.export_report_btn)
-        
+
         from PySide6.QtWidgets import QSplitter
         report_splitter = QSplitter(Qt.Vertical)
-        
+
         self.report_text_edit = QTextEdit()
         self.report_text_edit.setReadOnly(True)
         self.report_text_edit.setPlaceholderText("扫描完成后，此处将渲染基于 AI 大模型的磁盘全景深度分析与治理报告...")
-        
+
         self.ai_log_edit = QTextEdit()
         self.ai_log_edit.setReadOnly(True)
         self.ai_log_edit.setPlaceholderText("AI 请求与执行日志将会显示在这里...")
-        self.ai_log_edit.setStyleSheet("background-color: #0F172A; color: #38BDF8; font-family: Consolas, monospace; font-size: 11px;")
-        
+        self.ai_log_edit.setStyleSheet(
+            "background-color: #FAFAFC; color: #52525B; border: 1px solid #EAEAEF; "
+            "border-radius: 8px; font-family: Consolas, monospace; font-size: 11.5px;"
+        )
+
         report_splitter.addWidget(self.report_text_edit)
         report_splitter.addWidget(self.ai_log_edit)
         report_splitter.setStretchFactor(0, 3)
         report_splitter.setStretchFactor(1, 1)
 
         report_layout.addLayout(report_top_bar)
-        # 决策卡片 (统一使用面向对象组件 AIDecisionBannerWidget)
         from app.ui.components.decision_banner import AIDecisionBannerWidget
         self.ai_decision_banner = AIDecisionBannerWidget(self)
         self.ai_decision_banner.inspect_details_requested.connect(self.jump_to_maximized_global_detail)
@@ -360,42 +626,57 @@ class HomeView(QWidget):
         self.ai_decision_banner.load_fallback_requested.connect(self.load_local_expert_fallback)
         report_layout.addWidget(self.ai_decision_banner)
         report_layout.addWidget(report_splitter)
-        self.tabs.addTab(report_widget, "📑 AI 深度分析报告预览")
-        
+        self.tabs.addTab(report_widget, "AI 深度分析报告")
+
         self.tab_fullscreen_btn = QPushButton("⛶ 放大当前标签页")
-        self.tab_fullscreen_btn.setStyleSheet("background-color: transparent; font-weight: bold; padding: 2px 8px; color: #38BDF8;")
+        self.tab_fullscreen_btn.setStyleSheet(
+            "QPushButton { background-color: transparent; border: none; font-weight: 600; "
+            "padding: 4px 10px; color: #D96B16; font-size: 12px; }"
+            "QPushButton:hover { background-color: #FFF3E6; border-radius: 6px; }"
+        )
         self.tab_fullscreen_btn.clicked.connect(self.toggle_tab_fullscreen)
         self.tabs.setCornerWidget(self.tab_fullscreen_btn, Qt.TopRightCorner)
         self.tab_states = {}
         self.tabs.currentChanged.connect(self.on_tab_changed)
-        
+
         self._setup_gui_logger()
 
         main_layout.addWidget(self.tabs, 1)
 
-        # 4. 底部批量交互操作栏
+        # 1.4 底部批量交互操作栏
         self.bottom_bar = QFrame()
         bottom_bar = self.bottom_bar
+        bottom_bar.setObjectName("ReviewBottomBar")
         bottom_bar.setProperty("class", "CardFrame")
+        bottom_bar.setStyleSheet("""
+            QFrame#ReviewBottomBar {
+                background-color: #FFFFFF;
+                border: 1px solid #EAEAEF;
+                border-radius: 12px;
+            }
+        """)
         bottom_layout = QHBoxLayout(bottom_bar)
-        bottom_layout.setContentsMargins(12, 8, 12, 8)
-        bottom_layout.setSpacing(10)
+        bottom_layout.setContentsMargins(12, 9, 12, 9)
+        bottom_layout.setSpacing(6)
 
-        # 选择控制按钮
         self.btn_select_all = QPushButton("全选")
         self.btn_select_all.setProperty("class", "SecondaryButton")
+        self.btn_select_all.setStyleSheet("padding: 6px 10px;")
         self.btn_select_all.clicked.connect(lambda: self.get_active_table().select_all(True))
-        
+
         self.btn_invert_sel = QPushButton("反选")
         self.btn_invert_sel.setProperty("class", "SecondaryButton")
+        self.btn_invert_sel.setStyleSheet("padding: 6px 10px;")
         self.btn_invert_sel.clicked.connect(lambda: self.get_active_table().invert_selection())
-        
-        self.btn_select_rec = QPushButton("📌 仅选推荐")
+
+        self.btn_select_rec = QPushButton("仅选推荐")
         self.btn_select_rec.setProperty("class", "SecondaryButton")
+        self.btn_select_rec.setStyleSheet("padding: 6px 10px;")
         self.btn_select_rec.clicked.connect(self.trigger_ai_recommendation_only)
 
         self.btn_clear_sel = QPushButton("清空")
         self.btn_clear_sel.setProperty("class", "SecondaryButton")
+        self.btn_clear_sel.setStyleSheet("padding: 6px 10px;")
         self.btn_clear_sel.clicked.connect(lambda: self.get_active_table().select_all(False))
 
         bottom_layout.addWidget(self.btn_select_all)
@@ -403,53 +684,186 @@ class HomeView(QWidget):
         bottom_layout.addWidget(self.btn_select_rec)
         bottom_layout.addWidget(self.btn_clear_sel)
 
-        # 选中统计
-        self.selection_stat_label = QLabel("已选中: 0 个文件 (0 B)")
-        self.selection_stat_label.setStyleSheet("color: #38BDF8; font-weight: bold; margin-left: 10px;")
+        self.selection_stat_label = QLabel("已选中: 0 个 (0 B)")
+        self.selection_stat_label.setStyleSheet("color: #52525B; font-size: 12.5px; font-weight: 600; margin-left: 6px; border: none;")
         bottom_layout.addWidget(self.selection_stat_label)
         bottom_layout.addStretch()
 
-        # AI 自动处理按钮 (明确区分于仅选推荐)
-        self.btn_ai_auto = QPushButton("🤖 AI 自动处理 (分类并归档)")
-        self.btn_ai_auto.setStyleSheet("background-color: #7C3AED; border-color: #8B5CF6; font-weight: bold;")
+        self.btn_ai_auto = QPushButton("AI 自动分类")
+        self.btn_ai_auto.setStyleSheet(
+            "QPushButton { background-color: #FFF3E6; color: #D96B16; border: 1px solid #FCD8B6; "
+            "border-radius: 9px; font-weight: 600; padding: 6px 12px; }"
+            "QPushButton:hover { background-color: #FFE7CE; }"
+        )
         self.btn_ai_auto.clicked.connect(self.trigger_ai_auto_process)
         bottom_layout.addWidget(self.btn_ai_auto)
 
-        # 智能迁移
-        self.btn_migrate = QPushButton("📦 智能迁移所选项")
-        self.btn_migrate.setStyleSheet("background-color: #0284C7; border-color: #38BDF8; font-weight: bold;")
+        self.btn_migrate = QPushButton("智能迁移")
+        self.btn_migrate.setProperty("class", "SecondaryButton")
+        self.btn_migrate.setStyleSheet("padding: 6px 12px;")
         self.btn_migrate.clicked.connect(self.execute_migration_selected)
         bottom_layout.addWidget(self.btn_migrate)
 
-        # 一键快速归档 (后台非阻塞)
-        self.btn_archive = QPushButton("📁 一键快速归档")
+        self.btn_archive = QPushButton("一键归档")
         self.btn_archive.setProperty("class", "SuccessButton")
+        self.btn_archive.setStyleSheet("padding: 6px 12px;")
         self.btn_archive.clicked.connect(self.execute_archive_selected_async)
         bottom_layout.addWidget(self.btn_archive)
 
-        # 一键清理
-        self.btn_cleanup = QPushButton("🗑️ 一键清理所选项")
+        self.btn_cleanup = QPushButton("清理所选")
         self.btn_cleanup.setProperty("class", "DangerButton")
+        self.btn_cleanup.setStyleSheet("padding: 6px 12px;")
         self.btn_cleanup.clicked.connect(self.execute_cleanup_selected)
         bottom_layout.addWidget(self.btn_cleanup)
 
         main_layout.addWidget(bottom_bar)
+
+        self.mode_stack.addWidget(self.review_page)
+        self.mode_stack.setCurrentIndex(0)
+
+    def show_overview_mode(self):
+        """切换回 Purrge 风格概览仪表盘"""
+        self.mode_stack.setCurrentIndex(0)
+        self.refresh_overview_metadata()
+
+    def show_review_mode(self, tab_index: Optional[int] = None):
+        """切换至完整结果审查工作台，可选指定目标标签页"""
+        self.mode_stack.setCurrentIndex(1)
+        if tab_index is not None and 0 <= tab_index < self.tabs.count():
+            self.tabs.setCurrentIndex(tab_index)
+
+    def toggle_scan_config_drawer(self):
+        """展开或折叠高级扫描配置抽屉"""
+        visible = not self.top_card.isVisible()
+        self.top_card.setVisible(visible)
+        self.toggle_config_btn.setText("扫描配置 ▴" if visible else "扫描配置 ▾")
+
+    def _open_config_from_review(self):
+        self.show_overview_mode()
+        if not self.top_card.isVisible():
+            self.toggle_scan_config_drawer()
+
+    def _rescan_from_review(self):
+        self.show_overview_mode()
+        self.start_scan()
+
+    def _get_primary_drive_root(self) -> str:
+        for chk in getattr(self, "drive_checkboxes", []):
+            if chk.isChecked():
+                return chk.text().split()[0] + "\\"
+        return "C:\\"
+
+    def refresh_overview_metadata(self):
+        """刷新概览仪表盘的实时磁盘容量、AI 引擎状态与侧栏同步信号"""
+        drive_root = self._get_primary_drive_root()
+        drive_letter = drive_root[:2].upper()
+        self.drive_link_btn.setText(f"本地磁盘 ({drive_letter})")
+
+        direct_bytes = 0
+        decide_bytes = 0
+        if self.current_scan_result:
+            direct_bytes = int(
+                self.current_scan_result.get("reclaimable_bytes", 0)
+                + self.current_scan_result.get("duplicate_wasted_bytes", 0)
+            )
+            top100 = self.current_scan_result.get("top_100_files", [])
+            decide_bytes = sum(int(f.get("size", 0)) for f in top100[:10]) if top100 else 0
+
+        try:
+            usage = shutil.disk_usage(drive_root if os.path.exists(drive_root) else "C:\\")
+            total = max(1, usage.total)
+            used_pct = int(round((usage.used / float(total)) * 100))
+            self.overview_subtitle_lbl.setText(f"，共 {_format_gb(total)}，已用 {used_pct}%")
+            note = f"按 {self._last_scan_time_str} 的扫描估算" if self._last_scan_time_str else "按实时磁盘容量估算"
+            self.disk_overview_card.update_disk_metrics(
+                total_bytes=total,
+                free_bytes=usage.free,
+                direct_clean_bytes=direct_bytes,
+                need_decide_bytes=decide_bytes,
+                estimate_note=note,
+            )
+            self.disk_summary_updated.emit(drive_root, direct_bytes)
+        except Exception:
+            self.overview_subtitle_lbl.setText("，暂无法读取磁盘容量")
+
+        # 刷新 AI 引擎卡片
+        llm_cfg = app_config.get("llm", default={}) or {}
+        model_name = (llm_cfg.get("model") or "").strip()
+        has_key = bool((llm_cfg.get("api_key") or "").strip())
+        if model_name and has_key:
+            short_model = model_name if len(model_name) <= 18 else model_name[:17] + "…"
+            self.overview_card_ai.set_data(short_model, "已就绪 · 点击调整模型配置")
+        elif model_name:
+            short_model = model_name if len(model_name) <= 18 else model_name[:17] + "…"
+            self.overview_card_ai.set_data(short_model, "未填 API Key · 点击前往设置")
+        else:
+            self.overview_card_ai.set_data("—", "未配置 · 点击前往设置")
+
+    def _sync_overview_from_scan_result(self, result: Dict[str, Any]):
+        """扫描完成后同步更新概览页磁盘分段条、3 张指标卡与「上次扫描的大头」列表"""
+        now = datetime.now()
+        self._last_scan_time_str = f"{now.month} 月 {now.day} 日 {now.strftime('%H:%M')}"
+
+        reclaimable_b = int(result.get("reclaimable_bytes", 0))
+        dup_b = int(result.get("duplicate_wasted_bytes", 0))
+        total_reclaimable = reclaimable_b + dup_b
+        redundant_files = result.get("redundant_files", [])
+        top100_files = result.get("top_100_files", [])
+        all_files = result.get("all_scanned_files", [])
+
+        item_count = len(redundant_files) if redundant_files else len(all_files)
+        self.overview_card_last_scan.set_data(
+            self._last_scan_time_str,
+            f"{item_count:,} 项 · 可清理 {_format_gb(total_reclaimable)}"
+        )
+        self.overview_card_reclaimable.set_data(
+            _format_gb(total_reclaimable),
+            f"含 {result.get('duplicate_groups_count', 0)} 组重复副本与规则冗余",
+            value_color="#1E9E5A"
+        )
+
+        # 构建「上次扫描的大头」列表（优先冗余/重复，不足则补充超大资产）
+        candidates: List[Dict[str, Any]] = []
+        seen_paths = set()
+        for f in sorted(redundant_files, key=lambda x: int(x.get("size", 0)), reverse=True):
+            p = f.get("path", "")
+            if p and p not in seen_paths:
+                seen_paths.add(p)
+                entry = dict(f)
+                entry["_is_direct_clean"] = True
+                candidates.append(entry)
+            if len(candidates) >= 6:
+                break
+
+        if len(candidates) < 6:
+            pool = top100_files if top100_files else all_files
+            for f in sorted(pool, key=lambda x: int(x.get("size", 0)), reverse=True):
+                p = f.get("path", "")
+                if p and p not in seen_paths:
+                    seen_paths.add(p)
+                    candidates.append(dict(f))
+                if len(candidates) >= 6:
+                    break
+
+        self.top_items_card.set_items(candidates)
+        self.refresh_overview_metadata()
+
     def toggle_tab_fullscreen(self):
         idx = self.tabs.currentIndex()
         is_fs = self.tab_states.get(idx, False)
         self.tab_states[idx] = not is_fs
         self.on_tab_changed(idx)
-        
+
     def on_tab_changed(self, index: int):
         is_fs = self.tab_states.get(index, False)
         if is_fs:
-            self.top_card.hide()
+            self.review_header_bar.hide()
             self.stat_cards.hide()
             self.bottom_bar.hide()
             self.tab_fullscreen_btn.setText("🗗 还原标签页 (Esc)")
             self.tab_fullscreen_btn.setToolTip("按 Esc 键或点击此处还原")
         else:
-            self.top_card.show()
+            self.review_header_bar.show()
             self.stat_cards.show()
             self.bottom_bar.show()
             self.tab_fullscreen_btn.setText("⛶ 放大当前标签页")
@@ -704,8 +1118,9 @@ class HomeView(QWidget):
 
         self.start_scan_btn.setEnabled(False)
         self.pause_scan_btn.setEnabled(True)
-        self.pause_scan_btn.setText("⏸️ 暂停")
+        self.pause_scan_btn.setText("暂停")
         self.stop_scan_btn.setEnabled(True)
+        self.scan_progress_strip.setVisible(True)
         self.progress_bar.setVisible(True)
         self.progress_bar.setValue(0)
         self.phase_label.setText("正在准备启动扫描...")
@@ -745,15 +1160,15 @@ class HomeView(QWidget):
     def toggle_pause_scan(self):
         if not self.scan_worker or not self.scan_worker.isRunning():
             return
-        if self.pause_scan_btn.text().startswith("⏸️"):
+        if "暂停" in self.pause_scan_btn.text():
             self.scan_worker.pause()
-            self.pause_scan_btn.setText("▶️ 恢复")
-            self.phase_label.setText("⏸️ 扫描已暂停")
+            self.pause_scan_btn.setText("恢复")
+            self.phase_label.setText("扫描已暂停")
             if self.scan_task_id:
                 global_task_manager.pause_task(self.scan_task_id)
         else:
             self.scan_worker.resume()
-            self.pause_scan_btn.setText("⏸️ 暂停")
+            self.pause_scan_btn.setText("暂停")
             if self.scan_task_id:
                 global_task_manager.resume_task(self.scan_task_id)
 
@@ -815,19 +1230,28 @@ class HomeView(QWidget):
         self.tabs.setTabText(4, f"🏆 全局 Top 100 超大资产 (>300MB) [{len(top_files)}]")
         self.tabs.setCurrentIndex(0)
 
-        # 阶段一完成即刻赋值当前扫描结果，解除收拢转集合的阻塞
+        # 阶段一完成即刻赋值当前扫描结果，解除收拢转集合的阻塞，并刷新概览
         self.current_scan_result = dict(p1_result)
+        self._sync_overview_from_scan_result(self.current_scan_result)
+        if self.scan_task_id:
+            global_task_manager.update_task_progress(
+                self.scan_task_id,
+                phase=f"阶段一完成 ({p1_result['elapsed_seconds']}s)，进入哈希比对...",
+                progress_pct=45.0,
+            )
 
     def on_phase2_progress(self, proc_b: object, tot_b: object, speed: str, eta: int, cur_g: int, tot_g: int):
         proc_int = int(proc_b)
         tot_int = int(tot_b)
-        pct = (proc_int / tot_int * 100.0) if tot_int > 0 else 0.0
-        self.progress_bar.setValue(int(pct))
+        raw_pct = (proc_int / tot_int * 100.0) if tot_int > 0 else 0.0
+        overall_pct = 45.0 + raw_pct * 0.50  # 阶段二映射到总进度 45% -> 95%
+        self.progress_bar.setValue(int(overall_pct))
         self.speed_label.setText(f"⚡ 查重速度: {speed} | ETA: {eta}s (组: {cur_g}/{tot_g})")
         if self.scan_task_id:
             global_task_manager.update_task_progress(
                 self.scan_task_id,
-                progress_pct=pct,
+                phase=f"阶段二：并发哈希比对 ({cur_g}/{tot_g} 组)",
+                progress_pct=overall_pct,
                 processed_bytes=proc_int,
                 total_bytes=tot_int,
                 speed=speed,
@@ -836,6 +1260,12 @@ class HomeView(QWidget):
 
     def on_phase2_completed(self, p2_result: dict):
         self.speed_label.setText(f"✅ 哈希比对完成 (耗时 {p2_result['elapsed_seconds']}s | 命中缓存 {p2_result['cache_hits']} 次)")
+        if self.scan_task_id:
+            global_task_manager.update_task_progress(
+                self.scan_task_id,
+                phase="阶段三：聚合全景冗余与统计...",
+                progress_pct=96.0,
+            )
 
     def on_phase3_completed(self, result: Dict[str, Any]):
         self.on_scan_stopped()
@@ -888,13 +1318,17 @@ class HomeView(QWidget):
         elif all_files:
             self.tabs.setCurrentIndex(1)
 
+        # 同步刷新 Purrge 概览仪表盘（磁盘分段条、三列指标卡与大头列表）
+        self._sync_overview_from_scan_result(result)
+
         # 准则一架构：AI 为核心编排器，本地的抛出必须要缩紧、精准
         # 扫描目录后独立资产如果超过 100，80% 可能性是集合判断错误，由用户决定运行文件整理或强制 AI 总结，绝不因超时直接越权
         standalone_count = s_cnt if (s_cnt > 0 or c_cnt > 0) else total_phys
         if standalone_count > 100:
+            self.show_review_mode()
             report_idx = self.tabs.indexOf(self.report_widget)
             if report_idx >= 0:
-                self.tabs.setTabText(report_idx, f"📑 AI 深度分析报告 (待决策: {standalone_count} 独立资产)")
+                self.tabs.setTabText(report_idx, f"AI 深度分析报告 (待决策: {standalone_count} 独立资产)")
                 self.tabs.setCurrentIndex(report_idx)
 
             self.ai_decision_banner.show_over_threshold_diagnosis(standalone_count, "AI 全景总结")
@@ -1007,7 +1441,7 @@ class HomeView(QWidget):
     def on_scan_stopped(self):
         self.start_scan_btn.setEnabled(True)
         self.pause_scan_btn.setEnabled(False)
-        self.pause_scan_btn.setText("⏸️ 暂停")
+        self.pause_scan_btn.setText("暂停")
         self.stop_scan_btn.setEnabled(False)
         self.progress_bar.setVisible(False)
 
@@ -1021,11 +1455,11 @@ class HomeView(QWidget):
         f_sel = len(checked_paths) - c_sel
         if c_sel > 0:
             self.selection_stat_label.setText(
-                f"已选中: {len(checked_paths)} 个资产项 (含 {c_sel} 集体, {f_sel} 独立单项) | 容量: {format_size(int(total_bytes))}"
+                f"已选中: {len(checked_paths)} 个 (含{c_sel}集体) · {format_size(int(total_bytes))}"
             )
         else:
             self.selection_stat_label.setText(
-                f"已选中: {len(checked_paths)} 个独立单项资产 | 容量: {format_size(int(total_bytes))}"
+                f"已选中: {len(checked_paths)} 个 · {format_size(int(total_bytes))}"
             )
 
     def open_migration_dialog_for_paths(self, paths: List[str]):
@@ -1367,11 +1801,12 @@ class HomeView(QWidget):
             return
 
         # 恪守 AI 核心编排架构：不因超时直接越权，向用户呈现决策选项由用户定夺
+        self.show_review_mode()
         self.ai_decision_banner.show_ai_error_diagnosis(err, "AI 全景总结")
 
         report_idx = self.tabs.indexOf(self.report_widget)
         if report_idx >= 0:
-            self.tabs.setTabText(report_idx, "📑 AI 深度分析报告 (调用未完成)")
+            self.tabs.setTabText(report_idx, "AI 深度分析报告 (调用未完成)")
             self.tabs.setCurrentIndex(report_idx)
 
         err_md = (
@@ -1416,7 +1851,7 @@ class HomeView(QWidget):
 
     def jump_to_maximized_global_detail(self):
         """直接跳转并最大化主控扫描菜单的「全局扫描资产明细」卡片，供用户收拢转集合"""
-        self.tabs.setCurrentIndex(1)
+        self.show_review_mode(tab_index=1)
         if not self.is_tab_fullscreen():
             self.tab_states[1] = True
             self.on_tab_changed(1)
@@ -1495,13 +1930,28 @@ class HomeView(QWidget):
             task_type=TaskType.CLEANUP,
             worker=self.archive_worker
         )
+        self.archive_task_id = task_item.task_id
 
         self.btn_archive.setEnabled(False)
         self.phase_label.setText("📦 正在后台流式归档文件...")
 
-        self.archive_worker.progress_signal.connect(
-            lambda cur, tot, spd, eta, pb, tb: self.speed_label.setText(f"⚡ 归档速度: {spd} | 进度: {cur}/{tot} | ETA: {eta}s")
-        )
+        def _on_archive_progress(cur, tot, spd, eta, pb, tb):
+            self.speed_label.setText(f"⚡ 归档速度: {spd} | 进度: {cur}/{tot} | ETA: {eta}s")
+            if getattr(self, "archive_task_id", None):
+                pct = (cur / float(tot) * 100.0) if tot else 0.0
+                global_task_manager.update_task_progress(
+                    self.archive_task_id,
+                    phase=f"归档中 ({cur}/{tot})",
+                    progress_pct=pct,
+                    processed_count=cur,
+                    total_count=tot,
+                    processed_bytes=int(pb),
+                    total_bytes=int(tb),
+                    speed=str(spd),
+                    eta=int(eta or 0),
+                )
+
+        self.archive_worker.progress_signal.connect(_on_archive_progress)
         self.archive_worker.finished_signal.connect(self.on_home_archive_finished)
         self.archive_worker.start()
 
@@ -1509,6 +1959,13 @@ class HomeView(QWidget):
         self.btn_archive.setEnabled(True)
         self.speed_label.setText("")
         self.phase_label.setText("✅ 归档任务已完成")
+        if getattr(self, "archive_task_id", None):
+            global_task_manager.set_task_status(
+                self.archive_task_id,
+                TaskStatus.COMPLETED if all_success else TaskStatus.FAILED,
+                None if all_success else f"失败 {summary.get('failed_count', 0)} 项",
+            )
+            self.archive_task_id = None
         
         # 从四张表格中同步安全移除
         migrated = [item["original_path"] for item in summary.get("items", []) if "original_path" in item]
@@ -1717,6 +2174,7 @@ class HomeView(QWidget):
             dup_groups_count=self.current_scan_result.get("duplicate_groups_count", 0)
         )
         self.selection_stat_label.setText(f"增量刷新: {changed_count} 个文件已{action_name}")
+        self._sync_overview_from_scan_result(self.current_scan_result)
 
     def on_global_report_updated(self, report_id: str, scan_task_id: str):
         pass

@@ -22,52 +22,52 @@ class AIDecisionBannerWidget(QFrame):
         self.setObjectName("AIDecisionBanner")
         self.setStyleSheet("""
             QFrame#AIDecisionBanner {
-                background-color: #1E293B;
-                border: 1px solid #F59E0B;
-                border-radius: 8px;
+                background-color: #FFF8EE;
+                border: 1px solid #FCD8B6;
+                border-radius: 12px;
             }
         """)
 
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(12, 10, 12, 10)
+        layout.setContentsMargins(16, 12, 16, 12)
         layout.setSpacing(12)
 
         self.icon_label = QLabel("⚠️")
-        self.icon_label.setStyleSheet("font-size: 24px;")
+        self.icon_label.setStyleSheet("font-size: 22px; background: transparent;")
         layout.addWidget(self.icon_label)
 
         text_layout = QVBoxLayout()
         text_layout.setSpacing(3)
         self.title_lbl = QLabel("扫描独立资产数量为 0 项 (80% 可能性为集合判断错误)")
-        self.title_lbl.setStyleSheet("font-size: 13px; font-weight: bold; color: #FBBF24;")
+        self.title_lbl.setStyleSheet("font-size: 13.5px; font-weight: 700; color: #B45309; background: transparent;")
         self.sub_lbl = QLabel("检测到大量散落独立资产，极可能存在未聚合的目录集体或未整理工具链。请由您决定下一步治理路径：")
-        self.sub_lbl.setStyleSheet("font-size: 11px; color: #94A3B8;")
+        self.sub_lbl.setStyleSheet("font-size: 12px; color: #78350F; background: transparent;")
         text_layout.addWidget(self.title_lbl)
         text_layout.addWidget(self.sub_lbl)
         layout.addLayout(text_layout, 1)
 
         # 选项1: 查看全局扫描资产明细 (推荐并最大化)
         self.btn_inspect = QPushButton("🔍 查看资产明细 (推荐并最大化)")
-        self.btn_inspect.setStyleSheet("background-color: #10B981; color: white; font-weight: bold; padding: 6px 14px; border-radius: 6px;")
+        self.btn_inspect.setStyleSheet("background-color: #1E9E5A; color: #FFFFFF; border: none; font-weight: 600; padding: 7px 14px; border-radius: 8px;")
         self.btn_inspect.clicked.connect(self.inspect_details_requested.emit)
         layout.addWidget(self.btn_inspect)
 
         # 选项2: 强制 AI 总结 / 强制 AI 整理
         self.btn_force_ai = QPushButton("⚡ 强制 AI 总结")
-        self.btn_force_ai.setStyleSheet("background-color: #3B82F6; color: white; font-weight: bold; padding: 6px 14px; border-radius: 6px;")
+        self.btn_force_ai.setStyleSheet("background-color: #F08328; color: #FFFFFF; border: none; font-weight: 600; padding: 7px 14px; border-radius: 8px;")
         self.btn_force_ai.clicked.connect(self.force_ai_requested.emit)
         layout.addWidget(self.btn_force_ai)
 
         # 选项3: 重试 AI
         self.btn_retry_ai = QPushButton("🔄 重试 AI 总结")
-        self.btn_retry_ai.setStyleSheet("background-color: #3B82F6; color: white; font-weight: bold; padding: 6px 14px; border-radius: 6px;")
+        self.btn_retry_ai.setStyleSheet("background-color: #F08328; color: #FFFFFF; border: none; font-weight: 600; padding: 7px 14px; border-radius: 8px;")
         self.btn_retry_ai.clicked.connect(self.retry_ai_requested.emit)
         layout.addWidget(self.btn_retry_ai)
         self.btn_retry_ai.hide()
 
         # 选项4: 载入本地专家应急报告
         self.btn_load_fallback = QPushButton("📑 载入本地专家应急报告")
-        self.btn_load_fallback.setStyleSheet("background-color: #64748B; color: white; font-weight: bold; padding: 6px 14px; border-radius: 6px;")
+        self.btn_load_fallback.setStyleSheet("background-color: #FFFFFF; color: #3F3F46; border: 1px solid #E4E4E8; font-weight: 600; padding: 7px 14px; border-radius: 8px;")
         self.btn_load_fallback.clicked.connect(self.load_fallback_requested.emit)
         layout.addWidget(self.btn_load_fallback)
         self.btn_load_fallback.hide()

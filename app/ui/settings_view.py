@@ -82,12 +82,12 @@ class SettingsView(QWidget):
 
         # 标题区域
         title_label = QLabel("⚙️ 系统配置、配置继承与 AI 大模型管理")
-        title_label.setStyleSheet("font-size: 18px; font-weight: bold; color: #38BDF8;")
+        title_label.setStyleSheet("font-size: 22px; font-weight: 700; color: #18181B;")
         title_label.setWordWrap(True)
         self.content_layout.addWidget(title_label)
 
         sub_label = QLabel("支持多层配置继承（系统默认 ➔ 全局配置 ➔ 任务级预设），实时展示参数来源与生效值。")
-        sub_label.setStyleSheet("color: #94A3B8; font-size: 12px;")
+        sub_label.setStyleSheet("color: #71717A; font-size: 12.5px;")
         sub_label.setWordWrap(True)
         self.content_layout.addWidget(sub_label)
 
@@ -126,7 +126,7 @@ class SettingsView(QWidget):
         profile_layout.addLayout(p_row)
 
         self.inheritance_info_label = QLabel("🔗 当前继承链路: Base Config -> default")
-        self.inheritance_info_label.setStyleSheet("color: #10B981; font-size: 11px; font-weight: bold;")
+        self.inheritance_info_label.setStyleSheet("color: #1E9E5A; font-size: 12px; font-weight: 600;")
         self.inheritance_info_label.setWordWrap(True)
         profile_layout.addWidget(self.inheritance_info_label)
 
@@ -195,7 +195,7 @@ class SettingsView(QWidget):
         self.src_model_lbl = self._create_source_badge()
         
         self.fetch_models_btn = QPushButton("🔄 自动拉取远端模型列表")
-        self.fetch_models_btn.setStyleSheet("background-color: #4F46E5; border-color: #6366F1; font-weight: bold;")
+        self.fetch_models_btn.setStyleSheet("background-color: #FFF3E6; color: #D96B16; border: 1px solid #FCD8B6; border-radius: 8px; font-weight: 600;")
         self.fetch_models_btn.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
         self.fetch_models_btn.clicked.connect(self.fetch_remote_models)
         
@@ -327,12 +327,12 @@ class SettingsView(QWidget):
 
         ignore_desc_layout = QHBoxLayout()
         ignore_desc = QLabel("扫描时将自动跳过以下文件夹及其所有子目录，可有效避免扫描构建产物、依赖缓存（如 node_modules, .git）或自定义目录。")
-        ignore_desc.setStyleSheet("color: #94A3B8; font-size: 12px;")
+        ignore_desc.setStyleSheet("color: #71717A; font-size: 12px;")
         ignore_desc.setWordWrap(True)
         ignore_desc_layout.addWidget(ignore_desc, 1)
 
         self.ignore_count_lbl = QLabel("已配置 0 个忽略路径")
-        self.ignore_count_lbl.setStyleSheet("color: #38BDF8; font-size: 11px; font-weight: bold;")
+        self.ignore_count_lbl.setStyleSheet("color: #D96B16; font-size: 11.5px; font-weight: 600;")
         ignore_desc_layout.addWidget(self.ignore_count_lbl)
         ignore_layout.addLayout(ignore_desc_layout)
 
@@ -397,12 +397,12 @@ class SettingsView(QWidget):
 
         app_desc_layout = QHBoxLayout()
         app_desc = QLabel("基于防御性剪枝原则，系统自动根据 Windows 注册表将应用作为原子集体封包。您可在此添加免安装绿色软件或独立应用根目录。")
-        app_desc.setStyleSheet("color: #94A3B8; font-size: 12px;")
+        app_desc.setStyleSheet("color: #71717A; font-size: 12px;")
         app_desc.setWordWrap(True)
         app_desc_layout.addWidget(app_desc, 1)
 
         self.app_status_lbl = QLabel("正在索引应用...")
-        self.app_status_lbl.setStyleSheet("color: #10B981; font-size: 11px; font-weight: bold;")
+        self.app_status_lbl.setStyleSheet("color: #1E9E5A; font-size: 11.5px; font-weight: 600;")
         app_desc_layout.addWidget(self.app_status_lbl)
         app_layout.addLayout(app_desc_layout)
 
@@ -456,7 +456,7 @@ class SettingsView(QWidget):
         self.save_global_btn.clicked.connect(lambda: self.save_settings(level="global"))
 
         self.save_profile_btn = QPushButton("💾 保存至当前方案覆盖 (Profile Override)")
-        self.save_profile_btn.setStyleSheet("font-size: 13px; font-weight: bold; background-color: #059669; border-color: #10B981; padding: 8px 18px;")
+        self.save_profile_btn.setStyleSheet("font-size: 13px; font-weight: 700; background-color: #F08328; color: #FFFFFF; border: none; border-radius: 9px; padding: 8px 20px;")
         self.save_profile_btn.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
         self.save_profile_btn.clicked.connect(lambda: self.save_settings(level="profile"))
         
@@ -471,18 +471,18 @@ class SettingsView(QWidget):
 
     def _create_source_badge(self) -> QLabel:
         lbl = QLabel("[全局配置]")
-        lbl.setStyleSheet("color: #38BDF8; font-size: 10px; padding: 2px 6px; background-color: #1E293B; border-radius: 4px;")
+        lbl.setStyleSheet("color: #0284C7; font-size: 10.5px; padding: 2px 7px; background-color: #EFF6FF; border-radius: 5px; font-weight: 600;")
         lbl.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
         return lbl
 
     def _update_source_badge(self, lbl: QLabel, source: str):
         lbl.setText(f"[{source}]")
         if source == "任务级预设":
-            lbl.setStyleSheet("color: #F59E0B; font-size: 10px; padding: 2px 6px; background-color: #312E81; border-radius: 4px; font-weight: bold;")
+            lbl.setStyleSheet("color: #D96B16; font-size: 10.5px; padding: 2px 7px; background-color: #FFF3E6; border-radius: 5px; font-weight: 600;")
         elif source == "全局配置":
-            lbl.setStyleSheet("color: #10B981; font-size: 10px; padding: 2px 6px; background-color: #064E3B; border-radius: 4px;")
+            lbl.setStyleSheet("color: #15803D; font-size: 10.5px; padding: 2px 7px; background-color: #ECFDF3; border-radius: 5px; font-weight: 600;")
         else:
-            lbl.setStyleSheet("color: #94A3B8; font-size: 10px; padding: 2px 6px; background-color: #1E293B; border-radius: 4px;")
+            lbl.setStyleSheet("color: #6E6E77; font-size: 10.5px; padding: 2px 7px; background-color: #F1F1F4; border-radius: 5px;")
 
     def _update_ignore_count(self):
         count = self.ignore_list.count()
@@ -888,7 +888,7 @@ class SettingsView(QWidget):
 
         self.fetch_models_btn.setEnabled(False)
         self.llm_status_label.setText("⏳ 正在请求 /v1/models 获取可用模型列表...")
-        self.llm_status_label.setStyleSheet("color: #38BDF8;")
+        self.llm_status_label.setStyleSheet("color: #D96B16; font-weight: 500;")
 
         self.fetch_worker = FetchModelsWorker(base_url, api_key)
         self.fetch_worker.finished_signal.connect(self.on_fetch_models_finished)
@@ -910,14 +910,14 @@ class SettingsView(QWidget):
             self.model_combo.blockSignals(False)
 
             self.llm_status_label.setText(f"✅ 成功拉取到 {len(models)} 个可用模型并已装填下拉列表！")
-            self.llm_status_label.setStyleSheet("color: #10B981;")
+            self.llm_status_label.setStyleSheet("color: #1E9E5A; font-weight: 600;")
             
             # 主动弹出下拉菜单供用户立即查看
             self.model_combo.showPopup()
             QMessageBox.information(self, "拉取成功", f"成功拉取到 {len(models)} 个可用模型！\n请在下拉框中选择或直接输入所需模型。")
         else:
             self.llm_status_label.setText(f"❌ 拉取模型列表失败: {msg}")
-            self.llm_status_label.setStyleSheet("color: #EF4444;")
+            self.llm_status_label.setStyleSheet("color: #DC2626; font-weight: 600;")
             QMessageBox.warning(self, "拉取失败", f"无法获取远端模型列表:\n{msg}\n您可直接在输入框中手动指定 Model ID。")
 
     def test_llm_connection(self):
@@ -931,7 +931,7 @@ class SettingsView(QWidget):
 
         self.test_conn_btn.setEnabled(False)
         self.llm_status_label.setText("⚡ 正在测试 API 连通性...")
-        self.llm_status_label.setStyleSheet("color: #38BDF8;")
+        self.llm_status_label.setStyleSheet("color: #D96B16; font-weight: 500;")
 
         self.test_worker = TestConnectionWorker(base_url, api_key, model)
         self.test_worker.finished_signal.connect(self.on_test_connection_finished)
@@ -941,11 +941,11 @@ class SettingsView(QWidget):
         self.test_conn_btn.setEnabled(True)
         if success:
             self.llm_status_label.setText(f"✅ {msg}")
-            self.llm_status_label.setStyleSheet("color: #10B981;")
+            self.llm_status_label.setStyleSheet("color: #1E9E5A; font-weight: 600;")
             QMessageBox.information(self, "连通性测试", "🎉 API 连通性测试通过！模型握手正常。")
         else:
             self.llm_status_label.setText(f"❌ {msg}")
-            self.llm_status_label.setStyleSheet("color: #EF4444;")
+            self.llm_status_label.setStyleSheet("color: #DC2626; font-weight: 600;")
             QMessageBox.warning(self, "连接失败", f"API 连通测试失败:\n{msg}")
 
     def on_clear_hash_cache(self):

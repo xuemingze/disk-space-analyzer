@@ -13,11 +13,11 @@ def create_ai_insight_wrapper(main_widget, title_text):
     ai_panel.setOpenExternalLinks(False)
     ai_panel.setStyleSheet("""
         QTextBrowser {
-            background-color: #1E293B;
-            color: #CBD5E1;
-            border: 1px solid #334155;
-            border-radius: 4px;
-            padding: 8px;
+            background-color: #FFFFFF;
+            color: #27272A;
+            border: 1px solid #EAEAEF;
+            border-radius: 10px;
+            padding: 10px;
             font-size: 13px;
         }
     """)

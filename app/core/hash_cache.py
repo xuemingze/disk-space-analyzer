@@ -33,6 +33,8 @@ class HashCache:
             conn = sqlite3.connect(str(self.db_path), timeout=30.0, check_same_thread=False)
             conn.execute("PRAGMA journal_mode=WAL;")
             conn.execute("PRAGMA synchronous=NORMAL;")
+            conn.execute("PRAGMA temp_store=MEMORY;")
+            conn.execute("PRAGMA cache_size=-16000;")
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS file_hashes (
                     file_path TEXT NOT NULL,
@@ -86,6 +88,76 @@ class HashCache:
                     cached_at = excluded.cached_at;
                 """,
                 (os.path.normpath(file_path), file_size, mtime, algorithm.lower(), sample_hash, full_hash, time.time())
+            )
+            conn.commit()
+        except Exception:
+            pass
+
+    def get_hashes_batch(self, items: list, algorithm: str) -> dict:
+        """
+        批量查询缓存哈希，单次 SQL 事务替代逐文件往返。
+        items: [(file_path, file_size, mtime), ...]
+        返回: {file_path: (sample_hash, full_hash)}
+        """
+        if not items:
+            return {}
+        results = {}
+        algo = algorithm.lower()
+        try:
+            conn = self._get_connection()
+            cursor = conn.cursor()
+            norm_to_orig = {}
+            norm_paths = []
+            for fp, sz, mt in items:
+                np = os.path.normpath(fp)
+                norm_to_orig[np] = (fp, sz, mt)
+                norm_paths.append(np)
+
+            chunk_size = 400
+            for i in range(0, len(norm_paths), chunk_size):
+                chunk = norm_paths[i:i + chunk_size]
+                placeholders = ",".join("?" for _ in chunk)
+                cursor.execute(
+                    f"SELECT file_path, file_size, mtime, sample_hash, full_hash "
+                    f"FROM file_hashes WHERE algorithm = ? AND file_path IN ({placeholders})",
+                    [algo] + chunk
+                )
+                for row_path, row_size, row_mtime, s_hash, f_hash in cursor.fetchall():
+                    orig_entry = norm_to_orig.get(row_path)
+                    if orig_entry and orig_entry[1] == row_size and orig_entry[2] == row_mtime:
+                        results[orig_entry[0]] = (s_hash, f_hash)
+        except Exception:
+            pass
+        return results
+
+    def put_hashes_batch(self, rows: list):
+        """
+        批量写入或更新哈希缓存，单次事务提交消除逐条 fsync 瓶颈。
+        rows: [(file_path, file_size, mtime, algorithm, sample_hash, full_hash), ...]
+        """
+        if not rows:
+            return
+        import time
+        now_ts = time.time()
+        try:
+            conn = self._get_connection()
+            cursor = conn.cursor()
+            payload = [
+                (os.path.normpath(fp), sz, mt, algo.lower(), s_hash, f_hash, now_ts)
+                for (fp, sz, mt, algo, s_hash, f_hash) in rows
+            ]
+            cursor.executemany(
+                """
+                INSERT INTO file_hashes (file_path, file_size, mtime, algorithm, sample_hash, full_hash, cached_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(file_path, algorithm) DO UPDATE SET
+                    file_size = excluded.file_size,
+                    mtime = excluded.mtime,
+                    sample_hash = coalesce(excluded.sample_hash, file_hashes.sample_hash),
+                    full_hash = coalesce(excluded.full_hash, file_hashes.full_hash),
+                    cached_at = excluded.cached_at;
+                """,
+                payload
             )
             conn.commit()
         except Exception:

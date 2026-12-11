@@ -73,8 +73,8 @@ class OrganizerView(QWidget):
         main_layout.setContentsMargins(16, 16, 16, 16)
         main_layout.setSpacing(12)
 
-        title_lbl = QLabel("🤖 目录级 AI 分类与整理规划中心")
-        title_lbl.setStyleSheet("font-size: 18px; font-weight: bold; color: #38BDF8;")
+        title_lbl = QLabel("目录级 AI 分类与整理规划中心")
+        title_lbl.setStyleSheet("font-size: 22px; font-weight: 700; color: #18181B;")
         main_layout.addWidget(title_lbl)
 
         scroll_area = QScrollArea()
@@ -207,12 +207,12 @@ class OrganizerView(QWidget):
         bottom_layout = QHBoxLayout(bottom_bar)
         
         self.lbl_status = QLabel("就绪")
-        self.lbl_status.setStyleSheet("color: #94A3B8;")
+        self.lbl_status.setStyleSheet("color: #71717A;")
         bottom_layout.addWidget(self.lbl_status)
         bottom_layout.addStretch()
 
         self.btn_run = QPushButton("🚀 启动全景目录扫描与 AI 规划")
-        self.btn_run.setStyleSheet("background-color: #059669; border-color: #10B981; font-weight: bold; padding: 10px 20px; font-size: 14px;")
+        self.btn_run.setStyleSheet("background-color: #F08328; color: #FFFFFF; border: none; border-radius: 9px; font-weight: 700; padding: 10px 22px; font-size: 14px;")
         self.btn_run.clicked.connect(self.start_ai_planning)
         bottom_layout.addWidget(self.btn_run)
 

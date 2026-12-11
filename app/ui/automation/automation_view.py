@@ -38,9 +38,9 @@ class AutomationCenterView(QWidget):
         top_nav_frame = QFrame()
         top_nav_frame.setStyleSheet("""
             QFrame {
-                background-color: #0F172A;
-                border: 1px solid #1E293B;
-                border-radius: 8px;
+                background-color: #FFFFFF;
+                border: 1px solid #EAEAEF;
+                border-radius: 12px;
                 padding: 4px;
             }
         """)
@@ -69,21 +69,21 @@ class AutomationCenterView(QWidget):
         btn_qss = """
             QPushButton {
                 background-color: transparent;
-                color: #94A3B8;
+                color: #52525B;
                 font-weight: 500;
                 font-size: 13px;
-                padding: 8px 18px;
+                padding: 8px 16px;
                 border: none;
-                border-radius: 6px;
+                border-radius: 8px;
             }
             QPushButton:hover {
-                background-color: #1E293B;
-                color: #F8FAFC;
+                background-color: #F4F4F6;
+                color: #18181B;
             }
             QPushButton:checked {
-                background-color: #2563EB;
-                color: #FFFFFF;
-                font-weight: bold;
+                background-color: #FFF3E6;
+                color: #D96B16;
+                font-weight: 700;
             }
         """
 
@@ -98,8 +98,8 @@ class AutomationCenterView(QWidget):
         top_nav_layout.addStretch()
 
         # 右侧服务状态小标
-        self.lbl_service_status = QLabel("🟢 自动化引擎运行中")
-        self.lbl_service_status.setStyleSheet("color: #10B981; font-size: 12px; font-weight: bold; padding-right: 8px;")
+        self.lbl_service_status = QLabel("● 自动化引擎运行中")
+        self.lbl_service_status.setStyleSheet("color: #1E9E5A; font-size: 12px; font-weight: 600; padding-right: 10px;")
         top_nav_layout.addWidget(self.lbl_service_status)
 
         main_layout.addWidget(top_nav_frame)

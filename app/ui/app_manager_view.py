@@ -45,12 +45,12 @@ class AppManagerView(QWidget):
         top_box = QHBoxLayout()
         header_box = QVBoxLayout()
         title = QLabel("🎯 软件与应用识别管理 (Installed Apps & Collective Rules)")
-        title.setStyleSheet("font-size: 16px; font-weight: bold; color: #1e293b;")
+        title.setStyleSheet("font-size: 22px; font-weight: 700; color: #18181B;")
         desc = QLabel(
             "全量汇集系统已识别的原子应用拓扑（Windows 注册表 + 系统原生内置组件 + 用户就地收拢沉淀）。\n"
             "双击任意条目可直接在资源管理器中打开物理根目录；扫描引擎依据此库在源头实施防御性剪枝，杜绝碎片泄漏。"
         )
-        desc.setStyleSheet("font-size: 12px; color: #64748b; line-height: 140%;")
+        desc.setStyleSheet("font-size: 12.5px; color: #6E6E77; line-height: 140%;")
         header_box.addWidget(title)
         header_box.addWidget(desc)
         top_box.addLayout(header_box)
@@ -76,21 +76,21 @@ class AppManagerView(QWidget):
 
         self.btn_add_folder = QPushButton("➕ 添加独立应用目录...")
         self.btn_add_folder.setFixedHeight(32)
-        self.btn_add_folder.setStyleSheet("background-color: #2563eb; color: white; border-radius: 4px; font-weight: bold; padding: 0 12px;")
+        self.btn_add_folder.setStyleSheet("background-color: #F08328; color: #FFFFFF; border: none; border-radius: 8px; font-weight: 600; padding: 0 14px;")
         self.btn_add_folder.clicked.connect(self._on_add_folder_clicked)
         tool_bar.addWidget(self.btn_add_folder)
 
         self.btn_reload = QPushButton("🔄 重新索引")
         self.btn_reload.setFixedHeight(32)
-        self.btn_reload.setStyleSheet("border: 1px solid #cbd5e1; border-radius: 4px; padding: 0 12px;")
+        self.btn_reload.setStyleSheet("background-color: #F4F4F6; color: #27272A; border: 1px solid #E4E4E8; border-radius: 8px; padding: 0 14px;")
         self.btn_reload.clicked.connect(lambda: self.reload_apps(force=True))
         tool_bar.addWidget(self.btn_reload)
 
         self.btn_ai_insights = QPushButton("🤖 AI 智能应用研判")
         self.btn_ai_insights.setFixedHeight(32)
         self.btn_ai_insights.setStyleSheet(
-            "QPushButton { background-color: #4f46e5; color: white; border-radius: 4px; font-weight: bold; padding: 0 14px; }"
-            "QPushButton:hover { background-color: #4338ca; }"
+            "QPushButton { background-color: #FFF3E6; color: #D96B16; border: 1px solid #FCD8B6; border-radius: 8px; font-weight: 600; padding: 0 14px; }"
+            "QPushButton:hover { background-color: #FFE7CE; }"
         )
         self.btn_ai_insights.clicked.connect(self._on_ai_insights_clicked)
         tool_bar.addWidget(self.btn_ai_insights)

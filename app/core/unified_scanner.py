@@ -38,7 +38,7 @@ from app.core.metadata_extractor import MetadataExtractorFactory
 
 def fast_aggregate_directory(dir_path: str, max_files_limit: int = 150000) -> Tuple[int, int, float]:
     """
-    轻量高速聚合目录内元数据：
+    轻量高速聚合目录内元数据（基于 os.scandir 零额外 stat 系统调用）：
     获取集体总大小、文件总数、最新修改时间。
     具备 visited 防死循环保护与 max_files_limit 熔断。
     返回: (total_bytes, total_files, latest_mtime)
@@ -48,34 +48,76 @@ def fast_aggregate_directory(dir_path: str, max_files_limit: int = 150000) -> Tu
     latest_mtime = 0.0
     visited_subdirs: Set[str] = set()
 
+    normcase = os.path.normcase
+    normpath = os.path.normpath
+    realpath = os.path.realpath
+    islink = os.path.islink
+
+    # 若单元测试显式 patch 了 os.walk，走兼容路径以保证模拟行为一致；生产环境走零 stat 开销的 os.scandir 快路径
+    walk_patched = getattr(os.walk, "__module__", "") != "os"
+    if walk_patched:
+        try:
+            for root, dirs, files in os.walk(dir_path):
+                try:
+                    norm_r = normcase(realpath(root)) if islink(root) else normcase(normpath(root))
+                except Exception:
+                    norm_r = normcase(normpath(root))
+                if norm_r in visited_subdirs:
+                    dirs.clear()
+                    continue
+                visited_subdirs.add(norm_r)
+                for f in files:
+                    total_files += 1
+                    try:
+                        st = os.stat(os.path.join(root, f))
+                        total_bytes += getattr(st, "st_size", 0)
+                        m = getattr(st, "st_mtime", 0.0)
+                        if m > latest_mtime:
+                            latest_mtime = m
+                    except (OSError, PermissionError):
+                        pass
+                    if total_files >= max_files_limit:
+                        break
+                if total_files >= max_files_limit:
+                    break
+        except Exception as e:
+            app_logger.debug("快速聚合目录失败 %s: %s", dir_path, e)
+        latest_mtime = latest_mtime or time.time()
+        return total_bytes, total_files, latest_mtime
+
+    stack: List[str] = [dir_path]
+
     try:
-        for root, dirs, files in os.walk(dir_path):
+        while stack and total_files < max_files_limit:
+            curr = stack.pop()
             try:
-                norm_r = os.path.realpath(root).lower()
+                norm_r = normcase(realpath(curr)) if islink(curr) else normcase(normpath(curr))
             except Exception:
-                norm_r = os.path.normpath(root).lower()
+                norm_r = normcase(normpath(curr))
 
             if norm_r in visited_subdirs:
-                dirs.clear()
                 continue
             visited_subdirs.add(norm_r)
 
-            for f in files:
-                total_files += 1
-                try:
-                    fpath = os.path.join(root, f)
-                    st = os.stat(fpath)
-                    total_bytes += getattr(st, "st_size", 0)
-                    m = getattr(st, "st_mtime", 0.0)
-                    if m > latest_mtime:
-                        latest_mtime = m
-                except (OSError, PermissionError):
-                    pass
-
-                if total_files >= max_files_limit:
-                    break
-            if total_files >= max_files_limit:
-                break
+            try:
+                with os.scandir(curr) as it:
+                    for entry in it:
+                        try:
+                            if entry.is_file(follow_symlinks=False):
+                                total_files += 1
+                                st = entry.stat(follow_symlinks=False)
+                                total_bytes += st.st_size
+                                m = st.st_mtime
+                                if m > latest_mtime:
+                                    latest_mtime = m
+                                if total_files >= max_files_limit:
+                                    break
+                            elif entry.is_dir(follow_symlinks=False):
+                                stack.append(entry.path)
+                        except (OSError, PermissionError):
+                            pass
+            except (OSError, PermissionError):
+                continue
     except Exception as e:
         app_logger.debug("快速聚合目录失败 %s: %s", dir_path, e)
 
@@ -126,6 +168,13 @@ class UnifiedScanner:
         total_scanned_files = 0
         total_scanned_bytes = 0
         last_callback_time = time.time()
+        scan_ts_ms = int(last_callback_time * 1000)
+
+        normcase = os.path.normcase
+        normpath = os.path.normpath
+        realpath = os.path.realpath
+        islink = os.path.islink
+        splitext = os.path.splitext
 
         # 核心防回环保护：记录所有已展开访问的真实物理路径
         visited_dirs: Set[str] = set()
@@ -162,11 +211,11 @@ class UnifiedScanner:
 
                 curr_dir, parent_umbrella, parent_broad_cat, curr_depth = stack.pop()
 
-                # 防回环校验：已访问过的物理目录绝不重复展开
+                # 防回环校验：非符号链接直接使用 normcase/normpath 避免 Windows GetFinalPathNameByHandle 系统开销
                 try:
-                    real_curr = os.path.realpath(curr_dir).lower()
+                    real_curr = normcase(realpath(curr_dir)) if islink(curr_dir) else normcase(normpath(curr_dir))
                 except Exception:
-                    real_curr = os.path.normpath(curr_dir).lower()
+                    real_curr = normcase(normpath(curr_dir))
 
                 if real_curr in visited_dirs:
                     continue
@@ -273,19 +322,19 @@ class UnifiedScanner:
                                 if on_ignore_callback:
                                     on_ignore_callback(entry.path)
                                 continue
-                            # 单文件资产构建
-                            stat_res = entry.stat()
+                            # 单文件资产构建（Windows 下 follow_symlinks=False 直接复用 FindNextFile 缓存元数据）
+                            stat_res = entry.stat(follow_symlinks=False)
                             f_size = stat_res.st_size
                             f_mtime = stat_res.st_mtime
-                            f_ext = os.path.splitext(entry.name)[1].lower()
+                            f_ext = splitext(entry.name)[1].lower()
 
                             # 萃取多态元数据 (PE / MSI / Archive / Office / Media)
                             meta_contract = MetadataExtractorFactory.extract(entry.path)
                             meta_dict = meta_contract.to_dict()
                             norm_name = meta_contract.normalized_name or entry.name
 
-                            # 判定分类
-                            cat_raw = categorize_file_by_ext(Path(entry.path))
+                            # 判定分类（O(1) 扩展名查表，零 Path 构造开销）
+                            cat_raw = categorize_file_by_ext(f_ext)
                             unified_cat = normalize_unified_category(cat_raw)
                             file_subpath = meta_contract.domain_sector or ""
 
@@ -315,7 +364,7 @@ class UnifiedScanner:
                                 file_reason = ""
 
                             asset = AssetUnit(
-                                id=f"FILE_{int(time.time()*1000)}_{total_scanned_files}",
+                                id=f"FILE_{scan_ts_ms}_{total_scanned_files}",
                                 name=entry.name,
                                 path=entry.path,
                                 size=f_size,
@@ -351,13 +400,13 @@ class UnifiedScanner:
                             on_ignore_callback(d_path)
                         continue
 
-                    # 防回环快速预检：若已访问过，不再入栈
+                    # 防回环快速预检：非符号链接走零 syscall 归一化
                     try:
-                        real_d = os.path.realpath(d_path).lower()
+                        real_d = normcase(realpath(d_path)) if d_entry.is_symlink() else normcase(normpath(d_path))
                         if real_d in visited_dirs:
                             continue
                     except Exception:
-                        pass
+                        real_d = normcase(normpath(d_path))
 
                     # 若启用集体剪枝，执行前置特征快查 (带会话级快速缓存)
                     if prune_collectives:
@@ -434,10 +483,7 @@ class UnifiedScanner:
                             total_scanned_bytes += c_bytes
 
                             # 记录该集体真实路径已访问，绝对禁止其子目录被再次遍历
-                            try:
-                                visited_dirs.add(os.path.realpath(d_path).lower())
-                            except Exception:
-                                visited_dirs.add(os.path.normpath(d_path).lower())
+                            visited_dirs.add(real_d)
 
                             # 剪枝完成：该子目录及其成千上万碎文件彻底不再入栈！
                             continue

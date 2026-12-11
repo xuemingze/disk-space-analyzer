@@ -45,15 +45,15 @@ class TreeInplaceItemDelegate(QStyledItemDelegate):
         editor = QLineEdit(parent)
         editor.setStyleSheet("""
             QLineEdit {
-                background-color: #0F172A;
-                color: #F8FAFC;
+                background-color: #F7F7F8;
+                color: #18181B;
                 font-weight: bold;
                 font-size: 12px;
                 padding: 2px 6px;
-                border: 2px solid #38BDF8;
+                border: 2px solid #F08328;
                 border-radius: 4px;
-                selection-background-color: #2563EB;
-                selection-color: #FFFFFF;
+                selection-background-color: #FFF3E6;
+                selection-color: #D96B16;
             }
         """)
 
@@ -82,9 +82,9 @@ class TreeInplaceItemDelegate(QStyledItemDelegate):
             if popup:
                 popup.setStyleSheet("""
                     QListView {
-                        background-color: #1E293B;
-                        color: #F8FAFC;
-                        border: 1px solid #475569;
+                        background-color: #FFFFFF;
+                        color: #18181B;
+                        border: 1px solid #E4E4E8;
                         selection-background-color: #3B82F6;
                         selection-color: #FFFFFF;
                         font-size: 12px;
@@ -176,22 +176,22 @@ class OrganizePreviewDialog(QDialog):
         # 1. 顶部标题栏
         top_bar = QHBoxLayout()
         title_lbl = QLabel("🌳 AI 智能归档规划目录树 (按 App / 工具链整体分组)")
-        title_lbl.setStyleSheet("font-size: 16px; font-weight: bold; color: #38BDF8;")
+        title_lbl.setStyleSheet("font-size: 16px; font-weight: bold; color: #D96B16;")
         top_bar.addWidget(title_lbl)
         top_bar.addStretch()
 
-        dest_desc = QLabel(f"目标归档根路径: <code style='color: #A7F3D0;'>{self.destination_root}</code>")
-        dest_desc.setStyleSheet("font-size: 12px; color: #94A3B8;")
+        dest_desc = QLabel(f"目标归档根路径: <code style='color: #15803D;'>{self.destination_root}</code>")
+        dest_desc.setStyleSheet("font-size: 12px; color: #71717A;")
         top_bar.addWidget(dest_desc)
         layout.addLayout(top_bar)
 
         # 2. 统计摘要与详细勾选拦截报告
         self.lbl_auto_checked = QLabel("自动勾选: 0项")
-        self.lbl_auto_checked.setStyleSheet("color: #10B981; font-weight: bold;")
+        self.lbl_auto_checked.setStyleSheet("color: #1E9E5A; font-weight: bold;")
         self.lbl_unselected = QLabel("未勾选: 0项")
         self.lbl_unselected.setStyleSheet("color: #F59E0B; font-weight: bold;")
         self.lbl_risk_stats = QLabel("风险统计: 低 0 | 中 0 | 高 0")
-        self.lbl_risk_stats.setStyleSheet("color: #94A3B8;")
+        self.lbl_risk_stats.setStyleSheet("color: #71717A;")
 
         # 2. 统计摘要与快捷操作栏
         stats_frame = QFrame()
@@ -209,7 +209,7 @@ class OrganizePreviewDialog(QDialog):
             f"待归档单元: <b>{total_groups}</b> 个目录/组 (共 <b>{total_files}</b> 个文件，<b>{format_size(total_bytes)}</b>) | "
             f"需人工确认: <span style='color: {'#F59E0B' if need_conf_groups > 0 else '#10B981'}; font-weight: bold;'>{need_conf_groups} 组</span>"
         )
-        self.stats_label.setStyleSheet("font-size: 12px; color: #E2E8F0;")
+        self.stats_label.setStyleSheet("font-size: 12px; color: #27272A;")
         stats_layout.addWidget(self.stats_label)
         stats_layout.addStretch()
 
@@ -285,7 +285,7 @@ class OrganizePreviewDialog(QDialog):
         layout.addWidget(self.progress_bar)
 
         self.status_label = QLabel("提示：勾选父目录将作为整体原子单元整体迁移，保留内部完整相对层级。")
-        self.status_label.setStyleSheet("color: #94A3B8; font-size: 11px;")
+        self.status_label.setStyleSheet("color: #71717A; font-size: 11px;")
         layout.addWidget(self.status_label)
 
         # 5. 底部操作栏
@@ -309,7 +309,7 @@ class OrganizePreviewDialog(QDialog):
 
         self.btn_execute = QPushButton("🚀 确认并开始后台归档")
         self.btn_execute.setStyleSheet(
-            "font-size: 13px; font-weight: bold; background-color: #059669; border-color: #10B981; padding: 8px 22px;"
+            "font-size: 13px; font-weight: bold; background-color: #059669; border-color: #1E9E5A; padding: 8px 22px;"
         )
         self.btn_execute.clicked.connect(self.execute_archive)
         btn_bar.addWidget(self.btn_execute)
@@ -343,8 +343,8 @@ class OrganizePreviewDialog(QDialog):
         self.tree.clear()
         
         # 全局设计铁律：顶级蓝底白字，子级绿底白字，纯色深底统一使用清晰纯白字
-        folder_bg = QBrush(QColor("#1E3A8A"))
-        folder_fg = QBrush(QColor("#FFFFFF"))
+        folder_bg = QBrush(QColor("#FFF3E6"))
+        folder_fg = QBrush(QColor("#18181B"))
         
         auto_checked_count = 0
         unselected_count = 0
@@ -361,10 +361,10 @@ class OrganizePreviewDialog(QDialog):
             risk = group.get("risk_level", "未知风险")
             
             if "低风险" in risk:
-                risk_color = QColor("#10B981")
+                risk_color = QColor("#15803D")
                 risk_low += 1
             elif "中风险" in risk:
-                risk_color = QColor("#F59E0B")
+                risk_color = QColor("#D97706")
                 risk_mid += 1
             else:
                 risk_color = QColor("#EF4444")
@@ -421,7 +421,7 @@ class OrganizePreviewDialog(QDialog):
             font = group_item.font(1)
             font.setBold(True)
             if is_corrected:
-                group_item.setForeground(1, QBrush(QColor("#C084FC")))  # 高亮淡紫强调 AI 绝对纠偏
+                group_item.setForeground(1, QBrush(QColor("#7C3AED")))  # 高亮淡紫强调 AI 绝对纠偏
                 diag_msg = ""
                 if isinstance(correction_rec, dict):
                     diag_msg = f"{correction_rec.get('diagnostic_tag', '[AI已纠偏]')}: {correction_rec.get('reason', '')}"
@@ -433,26 +433,26 @@ class OrganizePreviewDialog(QDialog):
                     diag_msg = "已由 AI 核心审查引擎执行绝对纠偏并剔除中转污染目录"
                 group_item.setToolTip(1, f"【AI 绝对纠偏诊断】\n{diag_msg}")
             elif source == "AI":
-                group_item.setForeground(1, QBrush(QColor("#38BDF8")))  # 高亮天蓝白字
+                group_item.setForeground(1, QBrush(QColor("#0284C7")))  # 高亮天蓝白字
             elif "涉敏" in source or "降级" in source:
-                group_item.setForeground(1, QBrush(QColor("#FBBF24")))  # 高亮琥珀橙字
+                group_item.setForeground(1, QBrush(QColor("#D96B16")))  # 高亮琥珀橙字
                 group_item.setToolTip(1, "触发大模型内容安全审查 (422 Sensitive)，已安全保留本地离线启发式规则")
             else:
-                group_item.setForeground(1, QBrush(QColor("#FFFFFF")))
+                group_item.setForeground(1, QBrush(QColor("#18181B")))
             group_item.setFont(1, font)
             
             # 第 2 列：建议归档分类 (采用 TreeInplaceItemDelegate 就地编辑，防清空 + 历史联想)
             curr_cat = group.get("effective_category") or group.get("suggested_category", "未分类/待人工确认")
             group_item.setText(2, curr_cat)
             group_item.setTextAlignment(2, Qt.AlignCenter)
-            group_item.setForeground(2, QBrush(QColor("#38BDF8")))
+            group_item.setForeground(2, QBrush(QColor("#0284C7")))
             group_item.setToolTip(2, f"建议归档分类: {curr_cat}\n[双击或按 F2 就地微调修改，输入时有历史候选联想]")
             
             # 第 3 列：建议目标规划路径 (采用 TreeInplaceItemDelegate 就地编辑，防清空 + 历史联想)
             rec_subpath = group.get("recommended_subpath", "")
             target_path_str = group.get("target_root", "")
             group_item.setText(3, target_path_str)
-            group_item.setForeground(3, QBrush(QColor("#FBBF24")))
+            group_item.setForeground(3, QBrush(QColor("#D96B16")))
             tip_parts = [f"建议目标规划路径: {target_path_str}"]
             if rec_subpath:
                 tip_parts.append(f"推荐细分子层级: {rec_subpath}")
@@ -491,7 +491,7 @@ class OrganizePreviewDialog(QDialog):
             group_item.setText(8, action_text)
             group_item.setTextAlignment(8, Qt.AlignCenter)
             if is_corrected or action_text == "已纠偏":
-                group_item.setForeground(8, QBrush(QColor("#C084FC")))
+                group_item.setForeground(8, QBrush(QColor("#7C3AED")))
             
             task_info = f"R:{group.get('report_id','-')} | T:{group.get('task_id','-')}"
             group_item.setText(9, task_info)
@@ -636,7 +636,7 @@ class OrganizePreviewDialog(QDialog):
             item.setText(3, str(dest_obj))
             app_name = group.get("app_name", orig_root_p.name)
             item.setText(1, f"{app_name} [User]")
-            item.setForeground(1, QBrush(QColor("#F59E0B")))  # Warn amber
+            item.setForeground(1, QBrush(QColor("#D97706")))  # Warn amber
 
             # 记录历史路径
             HistorySuggestionProvider.record_path(str(dest_obj))
@@ -733,7 +733,7 @@ class OrganizePreviewDialog(QDialog):
             orig_root_p = Path(group.get("original_root", ""))
             app_name = group.get("app_name", orig_root_p.name)
             item.setText(1, f"{app_name} [User]")
-            item.setForeground(1, QBrush(QColor("#F59E0B")))
+            item.setForeground(1, QBrush(QColor("#D97706")))
 
             # 级联更新已展开的子项
             for i in range(item.childCount()):
@@ -811,8 +811,8 @@ class OrganizePreviewDialog(QDialog):
                 progress.setMinimumDuration(0)
             
             risk = group.get("risk_level", "未知风险")
-            if "低风险" in risk: risk_color = QColor("#10B981")
-            elif "中风险" in risk: risk_color = QColor("#F59E0B")
+            if "低风险" in risk: risk_color = QColor("#15803D")
+            elif "中风险" in risk: risk_color = QColor("#D97706")
             else: risk_color = QColor("#EF4444")
                 
             self.tree.setUpdatesEnabled(False)
@@ -857,13 +857,13 @@ class OrganizePreviewDialog(QDialog):
                     child_item.setTextAlignment(8, Qt.AlignCenter)
                     child_item.setText(9, f"R:{group.get('report_id','-')} | T:{group.get('task_id','-')}")
                     # 子项统一绿底白字，第2列天蓝，第3列琥珀金
-                    child_bg = QBrush(QColor("#065F46"))
-                    child_fg = QBrush(QColor("#FFFFFF"))
+                    child_bg = QBrush(QColor("#ECFDF3"))
+                    child_fg = QBrush(QColor("#18181B"))
                     for c_col in range(10):
                         child_item.setBackground(c_col, child_bg)
                         child_item.setForeground(c_col, child_fg)
-                    child_item.setForeground(2, QBrush(QColor("#38BDF8")))
-                    child_item.setForeground(3, QBrush(QColor("#FBBF24")))
+                    child_item.setForeground(2, QBrush(QColor("#0284C7")))
+                    child_item.setForeground(3, QBrush(QColor("#D96B16")))
                     new_children.append(child_item)
                     
                     if len(new_children) >= batch_size:
@@ -933,8 +933,8 @@ class OrganizePreviewDialog(QDialog):
                     item.removeChild(item.child(0))
                     group = u_data["data"]
                     risk = group.get("risk_level", "未知风险")
-                    if "低风险" in risk: risk_color = QColor("#10B981")
-                    elif "中风险" in risk: risk_color = QColor("#F59E0B")
+                    if "低风险" in risk: risk_color = QColor("#15803D")
+                    elif "中风险" in risk: risk_color = QColor("#D97706")
                     else: risk_color = QColor("#EF4444")
                     
                     sub_items = group.get("sub_items", [])
@@ -972,13 +972,13 @@ class OrganizePreviewDialog(QDialog):
                         child_item.setTextAlignment(8, Qt.AlignCenter)
                         child_item.setText(9, f"R:{group.get('report_id','-')} | T:{group.get('task_id','-')}")
                         # 子项统一绿底白字，第2列天蓝，第3列琥珀金
-                        child_bg = QBrush(QColor("#065F46"))
-                        child_fg = QBrush(QColor("#FFFFFF"))
+                        child_bg = QBrush(QColor("#ECFDF3"))
+                        child_fg = QBrush(QColor("#18181B"))
                         for c_col in range(10):
                             child_item.setBackground(c_col, child_bg)
                             child_item.setForeground(c_col, child_fg)
-                        child_item.setForeground(2, QBrush(QColor("#38BDF8")))
-                        child_item.setForeground(3, QBrush(QColor("#FBBF24")))
+                        child_item.setForeground(2, QBrush(QColor("#0284C7")))
+                        child_item.setForeground(3, QBrush(QColor("#D96B16")))
                         new_children.append(child_item)
                         
                         if len(new_children) >= batch_size:
@@ -1049,7 +1049,7 @@ class OrganizePreviewDialog(QDialog):
             self.stats_label.setText(
                 f"待归档单元: <b>{total_groups}</b> 个目录/组 (共 <b>{total_files}</b> 个文件) | "
                 f"需人工确认: <span style='color: {'#F59E0B' if need_conf_groups > 0 else '#10B981'}; font-weight: bold;'>{need_conf_groups} 组</span> | "
-                f"已勾选: <span style='color: #10B981; font-weight: bold;'>{selected_count} 个文件 ({format_size(total_bytes)})</span>"
+                f"已勾选: <span style='color: #1E9E5A; font-weight: bold;'>{selected_count} 个文件 ({format_size(total_bytes)})</span>"
             )
 
     def export_script(self):

@@ -14,6 +14,38 @@ from app.utils.file_helper import format_size, is_system_critical_path
 from app.utils.logger import app_logger
 
 MANIFEST_DIR = Path.home() / ".disk_space_analyzer" / "migration_manifests"
+_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def _decode_subprocess_output(raw: Any) -> str:
+    """安全解码子进程原始字节输出，杜绝 Windows GBK 严格解码在 _readerthread 中崩溃。"""
+    if not raw:
+        return ""
+    if isinstance(raw, str):
+        return raw
+    for enc in ("utf-8", "gbk", "cp936"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("utf-8", errors="replace")
+
+
+def _run_powershell_utf8(ps_script: str, timeout: int = 30) -> Tuple[int, str, str]:
+    """以 UTF-8 输出编码安全执行 PowerShell 脚本，始终以原始 bytes 捕获 stdout/stderr。"""
+    wrapped = (
+        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8;\n"
+        "$OutputEncoding = [System.Text.Encoding]::UTF8;\n"
+        + ps_script
+    )
+    res = subprocess.run(
+        ["powershell", "-NoProfile", "-Command", wrapped],
+        capture_output=True,
+        text=False,
+        timeout=timeout,
+        creationflags=_NO_WINDOW,
+    )
+    return res.returncode, _decode_subprocess_output(res.stdout), _decode_subprocess_output(res.stderr)
 
 
 class AppFileMigratorWorker(QThread):
@@ -135,15 +167,14 @@ foreach ($lnk in $links) {{
 }}
 """
             try:
-                import subprocess
-                res = subprocess.run(["powershell", "-NoProfile", "-Command", ps_script], capture_output=True, text=True)
-                for line in res.stdout.splitlines():
+                _, stdout_text, _ = _run_powershell_utf8(ps_script)
+                for line in stdout_text.splitlines():
                     if "|" in line:
                         lnk_path, target_path = line.split("|", 1)
                         if lnk_path and target_path:
                             link_targets[lnk_path] = target_path
-            except Exception:
-                pass
+            except Exception as exc:
+                app_logger.warning("审计快捷方式 PowerShell 调用异常: %s", exc)
 
         for lnk, target in link_targets.items():
             target_lower = target.lower()
@@ -331,13 +362,20 @@ foreach ($lnk in $links) {{
                 # 2. 建立 NTFS 目录联接
                 if is_dir and self.create_junction:
                     cmd = f'cmd.exe /c mklink /J "{src}" "{dest_target}"'
-                    res = subprocess.run(cmd, shell=True, capture_output=True, text=True)
+                    res = subprocess.run(
+                        cmd,
+                        shell=True,
+                        capture_output=True,
+                        text=False,
+                        creationflags=_NO_WINDOW,
+                    )
                     if res.returncode == 0:
                         manifest["junctions"].append({"link": src, "target": dest_target})
                         summary["junctions_created"] += 1
                         self.log_signal.emit(f"🔗 已建立 NTFS 目录联接: {src} ==> {dest_target}", "success")
                     else:
-                        self.log_signal.emit(f"⚠️ 无法创建 NTFS 联接: {res.stderr.strip()}", "warn")
+                        stderr_msg = _decode_subprocess_output(res.stderr).strip() or _decode_subprocess_output(res.stdout).strip()
+                        self.log_signal.emit(f"⚠️ 无法创建 NTFS 联接: {stderr_msg}", "warn")
 
                 # 3. 同步快捷方式 (.lnk)
                 if self.sync_shortcuts:
@@ -430,9 +468,8 @@ foreach ($lnk in $links) {{
 Write-Output "TOTAL_FIXED: $updated"
 """
         try:
-            import subprocess
-            res = subprocess.run(["powershell", "-NoProfile", "-Command", ps_script], capture_output=True, text=True, creationflags=subprocess.CREATE_NO_WINDOW if hasattr(subprocess, 'CREATE_NO_WINDOW') else 0)
-            for line in res.stdout.splitlines():
+            _, stdout_text, _ = _run_powershell_utf8(ps_script)
+            for line in stdout_text.splitlines():
                 if line.startswith("BACKUP_LNK|"):
                     parts = line.split("|")
                     if len(parts) >= 4:
@@ -444,7 +481,7 @@ Write-Output "TOTAL_FIXED: $updated"
                 elif line.startswith("TOTAL_FIXED:"):
                     updated_count = int(line.split(":")[1].strip())
         except Exception as e:
-            pass
+            app_logger.warning("同步更新快捷方式 PowerShell 调用异常: %s", e)
             
         return updated_count
 
@@ -544,7 +581,7 @@ Write-Output "TOTAL_FIXED: $updated"
                     $s.WorkingDirectory = '{orig_w}'
                     $s.Save()
                     """
-                    subprocess.run(["powershell", "-NoProfile", "-Command", ps_cmd], capture_output=True)
+                    _run_powershell_utf8(ps_cmd)
 
             # 4. 还原注册表
             for reg in data.get("registry_backup", []):

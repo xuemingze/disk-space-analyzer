@@ -26,7 +26,7 @@ class CategoryManagerDialog(QDialog):
         left_layout.setSpacing(8)
 
         lbl_tree_title = QLabel("📁 全局分类拓扑树 (2~3 级)")
-        lbl_tree_title.setStyleSheet("font-weight: bold; color: #38BDF8; font-size: 13px;")
+        lbl_tree_title.setStyleSheet("font-weight: bold; color: #D96B16; font-size: 13px;")
         left_layout.addWidget(lbl_tree_title)
 
         self.cat_tree = QTreeWidget()
@@ -42,9 +42,9 @@ class CategoryManagerDialog(QDialog):
         self.cat_tree.currentItemChanged.connect(self.on_current_item_changed)
         self.cat_tree.setStyleSheet("""
             QTreeWidget {
-                background-color: #0F172A;
-                color: #FFFFFF;
-                border: 1px solid #334155;
+                background-color: #FAFAFC;
+                color: #18181B;
+                border: 1px solid #EAEAEF;
                 border-radius: 6px;
                 padding: 4px;
                 outline: none;
@@ -53,23 +53,23 @@ class CategoryManagerDialog(QDialog):
                 margin: 2px 0px;
                 border-radius: 4px;
                 padding: 4px 6px;
-                color: #FFFFFF;
+                color: #18181B;
             }
             QTreeWidget::item:selected {
-                border: 1px solid #38BDF8;
-                background-color: #1D4ED8;
-                color: #FFFFFF;
+                border: 1px solid #F08328;
+                background-color: #FFF3E6;
+                color: #D96B16;
             }
             QTreeWidget::item:hover:!selected {
-                background-color: #1E293B;
-                color: #FFFFFF;
+                background-color: #18181B;
+                color: #18181B;
             }
             QHeaderView::section {
-                background-color: #1E293B;
-                color: #FFFFFF;
+                background-color: #18181B;
+                color: #18181B;
                 padding: 6px 8px;
                 border: none;
-                border-bottom: 2px solid #38BDF8;
+                border-bottom: 2px solid #F08328;
                 font-weight: bold;
             }
         """)
@@ -131,7 +131,7 @@ class CategoryManagerDialog(QDialog):
         self.form_layout.addRow("", self.chk_enabled)
 
         self.lbl_info = QLabel("")
-        self.lbl_info.setStyleSheet("color: #64748B; font-size: 11px;")
+        self.lbl_info.setStyleSheet("color: #8E8E96; font-size: 11px;")
         
         self.right_layout.addLayout(self.form_layout)
         self.right_layout.addWidget(self.lbl_info)
@@ -163,8 +163,8 @@ class CategoryManagerDialog(QDialog):
                 if parent_item is None:
                     item = QTreeWidgetItem(self.cat_tree, [name, pri])
                     # 顶级分类：蓝底白字 (沉稳深蓝底 + 高亮纯白字，粗体)
-                    bg_brush = QBrush(QColor("#1E3A8A"))
-                    text_brush = QBrush(QColor("#FFFFFF"))
+                    bg_brush = QBrush(QColor("#FFF3E6"))
+                    text_brush = QBrush(QColor("#18181B"))
                     font = item.font(0)
                     font.setBold(True)
                     for col in range(2):
@@ -175,8 +175,8 @@ class CategoryManagerDialog(QDialog):
                 else:
                     item = QTreeWidgetItem(parent_item, [name, pri])
                     # 子级分类：绿底白字 (沉稳深绿底 + 高亮纯白字)
-                    bg_brush = QBrush(QColor("#065F46"))
-                    text_brush = QBrush(QColor("#FFFFFF"))
+                    bg_brush = QBrush(QColor("#ECFDF3"))
+                    text_brush = QBrush(QColor("#18181B"))
                     font = item.font(0)
                     font.setBold(False)
                     for col in range(2):
@@ -187,7 +187,7 @@ class CategoryManagerDialog(QDialog):
 
                 item.setData(0, Qt.UserRole, node.get("category_id"))
                 if not node.get("enabled", True):
-                    dim_text = QBrush(QColor("#94A3B8"))
+                    dim_text = QBrush(QColor("#71717A"))
                     item.setForeground(0, dim_text)
                     item.setForeground(1, dim_text)
 

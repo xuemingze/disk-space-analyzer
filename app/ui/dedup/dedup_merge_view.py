@@ -33,7 +33,7 @@ class DedupMergeView(QWidget):
         # 顶部步骤导航指示条
         self.step_bar = QFrame()
         self.step_bar.setFixedHeight(50)
-        self.step_bar.setStyleSheet("background-color: #f8fafc; border-bottom: 1px solid #e2e8f0;")
+        self.step_bar.setStyleSheet("background-color: #FFFFFF; border-bottom: 1px solid #EAEAEF;")
         bar_layout = QHBoxLayout(self.step_bar)
         bar_layout.setContentsMargins(20, 0, 20, 0)
         bar_layout.setSpacing(12)
@@ -96,9 +96,9 @@ class DedupMergeView(QWidget):
             if lbl.text() == "➔":
                 continue
             if i == active_lbl_idx:
-                lbl.setStyleSheet("color: #2563eb; font-size: 13px; font-weight: bold;")
+                lbl.setStyleSheet("color: #D96B16; font-size: 13px; font-weight: 700;")
             elif i < active_lbl_idx:
-                lbl.setStyleSheet("color: #16a34a; font-size: 12px; font-weight: bold;")
+                lbl.setStyleSheet("color: #1E9E5A; font-size: 12.5px; font-weight: 600;")
             else:
                 lbl.setStyleSheet("color: #94a3b8; font-size: 12px;")
 

@@ -107,7 +107,7 @@ class RuleEditDialog(QDialog):
             "🛡️ 保底机制：已内置 Windows 排他探针与 Office/WPS 伴生锁检测。"
             "正在编辑、写入中或被程序占用的文件将自动挂起，绝不强行移动导致损坏。"
         )
-        tip.setStyleSheet("color: #38BDF8; font-size: 12px; background: #0F172A; padding: 8px; border-radius: 4px;")
+        tip.setStyleSheet("color: #D96B16; font-size: 12px; background: #FAFAFC; padding: 8px; border-radius: 4px;")
         layout.addWidget(tip)
 
         btns = QHBoxLayout()
@@ -115,7 +115,7 @@ class RuleEditDialog(QDialog):
         btn_cancel = QPushButton("取消")
         btn_cancel.clicked.connect(self.reject)
         btn_ok = QPushButton("保存规则")
-        btn_ok.setStyleSheet("background-color: #2563EB; color: white; font-weight: bold; padding: 6px 16px;")
+        btn_ok.setStyleSheet("background-color: #F08328; color: white; font-weight: bold; padding: 6px 16px;")
         btn_ok.clicked.connect(self._save)
         btns.addWidget(btn_cancel)
         btns.addWidget(btn_ok)
@@ -186,9 +186,9 @@ class RuleMonitorPage(QWidget):
         top_bar = QHBoxLayout()
         title_box = QVBoxLayout()
         lbl_title = QLabel("👁️ 规则监控 (Rule Watcher)")
-        lbl_title.setStyleSheet("font-size: 16px; font-weight: bold; color: #38BDF8;")
+        lbl_title.setStyleSheet("font-size: 16px; font-weight: bold; color: #D96B16;")
         lbl_desc = QLabel("配置目录监视、排除策略与防抖沉淀；监控捕获后提议整理方案供人工审核")
-        lbl_desc.setStyleSheet("color: #94A3B8; font-size: 12px;")
+        lbl_desc.setStyleSheet("color: #71717A; font-size: 12px;")
         title_box.addWidget(lbl_title)
         title_box.addWidget(lbl_desc)
         top_bar.addLayout(title_box)
@@ -196,12 +196,12 @@ class RuleMonitorPage(QWidget):
         top_bar.addStretch()
 
         self.btn_routing = QPushButton("🌐 拓扑路由知识库")
-        self.btn_routing.setStyleSheet("background-color: #1E293B; color: #F8FAFC; border: 1px solid #334155; font-weight: bold; padding: 8px 16px; border-radius: 4px;")
+        self.btn_routing.setStyleSheet("background-color: #FFFFFF; color: #18181B; border: 1px solid #EAEAEF; font-weight: bold; padding: 8px 16px; border-radius: 4px;")
         self.btn_routing.clicked.connect(self._open_routing_viewer)
         top_bar.addWidget(self.btn_routing)
 
         self.btn_add_rule = QPushButton("➕ 添加监控规则")
-        self.btn_add_rule.setStyleSheet("background-color: #0284C7; color: white; font-weight: bold; padding: 8px 16px; border-radius: 4px;")
+        self.btn_add_rule.setStyleSheet("background-color: #F08328; color: white; font-weight: bold; padding: 8px 16px; border-radius: 4px;")
         self.btn_add_rule.clicked.connect(self._add_rule)
         top_bar.addWidget(self.btn_add_rule)
 
@@ -238,29 +238,29 @@ class RuleMonitorPage(QWidget):
         self.rule_table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.rule_table.setStyleSheet("""
             QTableWidget {
-                background: #1E293B;
-                border: 1px solid #334155;
+                background: #FFFFFF;
+                border: 1px solid #EAEAEF;
                 border-radius: 6px;
-                gridline-color: #334155;
+                gridline-color: #F0F0F4;
             }
             QTableWidget::item {
                 padding: 4px 6px;
-                color: #F8FAFC;
+                color: #18181B;
             }
             QHeaderView::section {
-                background: #0F172A;
-                color: #94A3B8;
+                background: #FAFAFC;
+                color: #71717A;
                 font-weight: bold;
                 padding: 6px;
                 border: none;
-                border-bottom: 1px solid #334155;
+                border-bottom: 1px solid #EAEAEF;
             }
         """)
         main_layout.addWidget(self.rule_table, 2)
 
         # 候选待审方案区
         plans_group = QGroupBox("💡 待审候选整理提案 (Pending Proposed Plans)")
-        plans_group.setStyleSheet("QGroupBox { font-weight: bold; color: #38BDF8; margin-top: 8px; } QGroupBox::title { subcontrol-origin: margin; left: 10px; }")
+        plans_group.setStyleSheet("QGroupBox { font-weight: bold; color: #D96B16; margin-top: 8px; } QGroupBox::title { subcontrol-origin: margin; left: 10px; }")
         plans_layout = QVBoxLayout(plans_group)
 
         self.plans_scroll = QScrollArea()
@@ -312,17 +312,17 @@ class RuleMonitorPage(QWidget):
                 }
                 """ if rule.enabled else """
                 QPushButton {
-                    background: #475569;
-                    color: #CBD5E1;
+                    background: #F4F4F6;
+                    color: #52525B;
                     font-size: 12px;
                     border: none;
                     border-radius: 4px;
                 }
                 QPushButton:hover {
-                    background: #64748B;
+                    background: #E8E8ED;
                 }
                 QPushButton:pressed {
-                    background: #334155;
+                    background: #EAEAEF;
                 }
                 """
             )
@@ -350,7 +350,7 @@ class RuleMonitorPage(QWidget):
             self.rule_table.setItem(row, 4, item_mode)
 
             mode_item = QTableWidgetItem("💡 仅提议" if rule.propose_only else "⚡ 自动归档")
-            mode_item.setForeground(QColor("#38BDF8" if rule.propose_only else "#10B981"))
+            mode_item.setForeground(QColor("#D96B16" if rule.propose_only else "#15803D"))
             mode_item.setTextAlignment(Qt.AlignCenter)
             self.rule_table.setItem(row, 5, mode_item)
 
@@ -369,17 +369,17 @@ class RuleMonitorPage(QWidget):
             btn_edit.setFixedSize(56, 28)
             btn_edit.setStyleSheet("""
                 QPushButton {
-                    background: #2563EB;
+                    background: #F08328;
                     color: white;
                     font-size: 12px;
                     border: none;
                     border-radius: 4px;
                 }
                 QPushButton:hover {
-                    background: #1D4ED8;
+                    background: #DF721A;
                 }
                 QPushButton:pressed {
-                    background: #1E40AF;
+                    background: #C86212;
                 }
             """)
             btn_edit.clicked.connect(lambda _, r=rule: self._edit_rule(r))
@@ -418,7 +418,7 @@ class RuleMonitorPage(QWidget):
         pending_plans = self.manager.get_pending_plans()
         if not pending_plans:
             lbl_empty = QLabel("暂无待审候选整理提案。当监控到稳定文件或计划任务触发时，方案将自动呈现于此。")
-            lbl_empty.setStyleSheet("color: #64748B; font-style: italic; padding: 20px; text-align: center;")
+            lbl_empty.setStyleSheet("color: #8E8E96; font-style: italic; padding: 20px; text-align: center;")
             self.plans_list_layout.insertWidget(0, lbl_empty)
             return
 
@@ -429,7 +429,7 @@ class RuleMonitorPage(QWidget):
     def _create_plan_card(self, plan: ProposedPlan) -> QFrame:
         """构建单个方案审核卡片"""
         frame = QFrame()
-        frame.setStyleSheet("QFrame { background: #1E293B; border: 1px solid #334155; border-radius: 8px; padding: 10px; }")
+        frame.setStyleSheet("QFrame { background: #FFFFFF; border: 1px solid #EAEAEF; border-radius: 8px; padding: 10px; }")
         layout = QHBoxLayout(frame)
 
         info_box = QVBoxLayout()
@@ -437,7 +437,7 @@ class RuleMonitorPage(QWidget):
 
         header_layout = QHBoxLayout()
         header = QLabel(f"📦 提案 #{plan.id} · 来自 [{plan.source_name}] ({t_str})")
-        header.setStyleSheet("font-weight: bold; color: #F8FAFC; font-size: 13px;")
+        header.setStyleSheet("font-weight: bold; color: #18181B; font-size: 13px;")
         header_layout.addWidget(header)
 
         if plan.is_corrected:
@@ -456,10 +456,10 @@ class RuleMonitorPage(QWidget):
         details = QLabel(
             f"目标路径: {plan.source_path}  |  文件数: {plan.file_count} 项  |  总体积: {format_size(plan.total_bytes)}  |  规划归属组: {len(plan.proposed_groups)} 组"
         )
-        details.setStyleSheet("color: #94A3B8; font-size: 12px;")
+        details.setStyleSheet("color: #71717A; font-size: 12px;")
 
         notes = QLabel(plan.notes)
-        notes.setStyleSheet("color: #38BDF8; font-size: 11px;")
+        notes.setStyleSheet("color: #D96B16; font-size: 11px;")
 
         info_box.addWidget(details)
         info_box.addWidget(notes)
@@ -473,7 +473,7 @@ class RuleMonitorPage(QWidget):
         btn_preview.clicked.connect(lambda _, p=plan: self._review_plan(p))
 
         btn_dismiss = QPushButton("忽略方案")
-        btn_dismiss.setStyleSheet("background: #475569; color: #E2E8F0; padding: 4px 10px; border-radius: 4px;")
+        btn_dismiss.setStyleSheet("background: #F4F4F6; color: #3F3F46; padding: 4px 10px; border-radius: 4px;")
         btn_dismiss.clicked.connect(lambda _, p=plan: self._dismiss_plan(p.id))
 
         btns.addWidget(btn_preview)

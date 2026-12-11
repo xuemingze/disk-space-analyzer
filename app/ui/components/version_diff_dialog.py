@@ -70,11 +70,11 @@ class VersionDiffDialog(QDialog):
         self.setMinimumSize(960, 560)
         self.setStyleSheet("""
             QDialog {
-                background-color: #0F172A;
-                color: #F8FAFC;
+                background-color: #F7F7F8;
+                color: #18181B;
             }
             QLabel {
-                color: #F8FAFC;
+                color: #18181B;
                 font-size: 12px;
             }
         """)
@@ -97,13 +97,13 @@ class VersionDiffDialog(QDialog):
         title_box = QVBoxLayout()
         title_box.setSpacing(4)
         lbl_title = QLabel("🔍 AI 多版本文档语义差异比对与智能保留决策")
-        lbl_title.setStyleSheet("font-size: 16px; font-weight: bold; color: #38BDF8;")
+        lbl_title.setStyleSheet("font-size: 16px; font-weight: bold; color: #D96B16;")
         lbl_sub = QLabel(
-            f"同族基准词干: <b style='color:#FBBF24;'>{self.cluster.normalized_stem}</b> | "
+            f"同族基准词干: <b style='color:#D96B16;'>{self.cluster.normalized_stem}</b> | "
             f"聚类版本数: <b>{len(self.cluster.items)}</b> 份 | "
-            f"所在目录: <span style='color:#94A3B8;'>{self.cluster.directory}</span>"
+            f"所在目录: <span style='color:#71717A;'>{self.cluster.directory}</span>"
         )
-        lbl_sub.setStyleSheet("font-size: 12px; color: #94A3B8;")
+        lbl_sub.setStyleSheet("font-size: 12px; color: #71717A;")
         title_box.addWidget(lbl_title)
         title_box.addWidget(lbl_sub)
         top_bar.addLayout(title_box, 1)
@@ -113,15 +113,15 @@ class VersionDiffDialog(QDialog):
         self.btn_re_eval.setFixedHeight(34)
         self.btn_re_eval.setStyleSheet("""
             QPushButton {
-                background-color: #2563EB;
+                background-color: #F08328;
                 color: #FFFFFF;
                 font-weight: bold;
                 border-radius: 6px;
                 padding: 0 16px;
                 font-size: 12px;
             }
-            QPushButton:hover { background-color: #1D4ED8; }
-            QPushButton:disabled { background-color: #475569; color: #94A3B8; }
+            QPushButton:hover { background-color: #DF721A; }
+            QPushButton:disabled { background-color: #ECECEF; color: #A1A1AA; }
         """)
         self.btn_re_eval.clicked.connect(self._start_ai_evaluation)
         top_bar.addWidget(self.btn_re_eval)
@@ -131,8 +131,8 @@ class VersionDiffDialog(QDialog):
         self.banner_frame = QFrame()
         self.banner_frame.setStyleSheet("""
             QFrame {
-                background-color: #1E293B;
-                border: 1px solid #334155;
+                background-color: #FFFFFF;
+                border: 1px solid #EAEAEF;
                 border-radius: 8px;
             }
         """)
@@ -143,7 +143,7 @@ class VersionDiffDialog(QDialog):
         banner_top = QHBoxLayout()
         self.lbl_status_badge = QLabel("🤖 正在连接 AI 编排器分析语义演化差异...")
         self.lbl_status_badge.setStyleSheet("""
-            background-color: #0369A1;
+            background-color: #DF721A;
             color: #FFFFFF;
             font-weight: bold;
             font-size: 12px;
@@ -159,11 +159,11 @@ class VersionDiffDialog(QDialog):
         self.progress_bar.setStyleSheet("""
             QProgressBar {
                 border: none;
-                background-color: #334155;
+                background-color: #EAEAEF;
                 border-radius: 3px;
             }
             QProgressBar::chunk {
-                background-color: #38BDF8;
+                background-color: #F08328;
                 border-radius: 3px;
             }
         """)
@@ -173,7 +173,7 @@ class VersionDiffDialog(QDialog):
 
         self.lbl_summary_text = QLabel("正在抽取各版本文本摘要与演变特征，交由 AI 核心编排器统揽分析...")
         self.lbl_summary_text.setWordWrap(True)
-        self.lbl_summary_text.setStyleSheet("color: #E2E8F0; font-size: 12px; line-height: 1.4;")
+        self.lbl_summary_text.setStyleSheet("color: #27272A; font-size: 12px; line-height: 1.4;")
         banner_layout.addWidget(self.lbl_summary_text)
 
         layout.addWidget(self.banner_frame)
@@ -188,21 +188,21 @@ class VersionDiffDialog(QDialog):
         bottom_bar.setSpacing(12)
 
         lbl_tip = QLabel("💡 提示: 选中的版本将作为唯一正本保留；未选版本可安全归档至历史隔离目录，绝不强制物理硬删。")
-        lbl_tip.setStyleSheet("color: #94A3B8; font-size: 11px;")
+        lbl_tip.setStyleSheet("color: #71717A; font-size: 11px;")
         bottom_bar.addWidget(lbl_tip, 1)
 
         self.btn_cancel = QPushButton("仅查看 / 取消")
         self.btn_cancel.setFixedHeight(36)
         self.btn_cancel.setStyleSheet("""
             QPushButton {
-                background-color: #334155;
-                color: #F8FAFC;
-                border: 1px solid #475569;
+                background-color: #F4F4F6;
+                color: #27272A;
+                border: 1px solid #E4E4E8;
                 border-radius: 6px;
                 padding: 0 16px;
                 font-size: 12px;
             }
-            QPushButton:hover { background-color: #475569; }
+            QPushButton:hover { background-color: #E8E8ED; }
         """)
         self.btn_cancel.clicked.connect(self.reject)
         bottom_bar.addWidget(self.btn_cancel)
@@ -211,7 +211,7 @@ class VersionDiffDialog(QDialog):
         self.btn_apply.setFixedHeight(36)
         self.btn_apply.setStyleSheet("""
             QPushButton {
-                background-color: #10B981;
+                background-color: #1E9E5A;
                 color: #FFFFFF;
                 font-weight: bold;
                 border-radius: 6px;
@@ -235,29 +235,29 @@ class VersionDiffDialog(QDialog):
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.table.setAlternatingRowColors(False)
 
-        # 表格现代高对比暗黑风 (准则二：纯白字 #F8FAFC, 禁斑马纹)
+        # 表格暖灰极简浅色风格 (高对比深色字 #18181B)
         self.table.setStyleSheet("""
             QTableWidget {
-                background-color: #1E293B;
-                color: #F8FAFC;
-                gridline-color: #334155;
-                border: 1px solid #334155;
+                background-color: #FFFFFF;
+                color: #18181B;
+                gridline-color: #F0F0F4;
+                border: 1px solid #EAEAEF;
                 border-radius: 6px;
             }
             QTableWidget::item {
                 padding-left: 8px;
                 padding-right: 8px;
-                color: #F8FAFC;
+                color: #18181B;
             }
             QTableWidget::item:selected {
-                background-color: #334155;
-                color: #FFFFFF;
+                background-color: #FFF3E6;
+                color: #18181B;
             }
             QHeaderView::section {
-                background-color: #0F172A;
-                color: #F8FAFC;
+                background-color: #F7F7F8;
+                color: #18181B;
                 font-weight: bold;
-                border: 1px solid #334155;
+                border: 1px solid #EAEAEF;
                 height: 38px;
                 font-size: 12px;
             }
@@ -301,7 +301,7 @@ class VersionDiffDialog(QDialog):
             c_layout.setAlignment(Qt.AlignCenter)
             radio = QRadioButton("保留")
             radio.setFixedHeight(28)
-            radio.setStyleSheet("QRadioButton { color: #F8FAFC; font-weight: bold; }")
+            radio.setStyleSheet("QRadioButton { color: #18181B; font-weight: bold; }")
             is_checked = (it.path == self.selected_keep_path)
             radio.setChecked(is_checked)
             radio.toggled.connect(lambda checked, p=it.path: self._on_keep_toggled(p, checked))
@@ -313,26 +313,26 @@ class VersionDiffDialog(QDialog):
             tag_text = it.version_suffix if it.version_suffix else "基准版本"
             item_tag = QTableWidgetItem(tag_text)
             item_tag.setTextAlignment(Qt.AlignCenter)
-            item_tag.setForeground(QBrush(QColor("#38BDF8")))
+            item_tag.setForeground(QBrush(QColor("#0284C7")))
             self.table.setItem(row, 1, item_tag)
 
             # 2: 文件名与路径
             item_path = QTableWidgetItem(f"{it.name}\n({it.path})")
             item_path.setToolTip(f"完整路径: {it.path}\n文本摘要: {it.content_snippet or '无'}")
-            item_path.setForeground(QBrush(QColor("#F8FAFC")))
+            item_path.setForeground(QBrush(QColor("#18181B")))
             self.table.setItem(row, 2, item_path)
 
             # 3: 大小
             item_size = QTableWidgetItem(format_size(it.size))
             item_size.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            item_size.setForeground(QBrush(QColor("#F8FAFC")))
+            item_size.setForeground(QBrush(QColor("#18181B")))
             self.table.setItem(row, 3, item_size)
 
             # 4: 修改时间
             m_str = time.strftime("%Y-%m-%d %H:%M", time.localtime(it.mtime)) if it.mtime > 0 else "-"
             item_time = QTableWidgetItem(m_str)
             item_time.setTextAlignment(Qt.AlignCenter)
-            item_time.setForeground(QBrush(QColor("#94A3B8")))
+            item_time.setForeground(QBrush(QColor("#71717A")))
             self.table.setItem(row, 4, item_time)
 
             # 5: 推荐处置动作
@@ -340,18 +340,18 @@ class VersionDiffDialog(QDialog):
             item_action = QTableWidgetItem(action_text)
             item_action.setTextAlignment(Qt.AlignCenter)
             if "保留" in action_text:
-                item_action.setForeground(QBrush(QColor("#10B981"))) # 绿色
+                item_action.setForeground(QBrush(QColor("#15803D"))) # 绿色
             elif "归档" in action_text:
-                item_action.setForeground(QBrush(QColor("#FBBF24"))) # 琥珀金
+                item_action.setForeground(QBrush(QColor("#D96B16"))) # 琥珀金
             else:
-                item_action.setForeground(QBrush(QColor("#94A3B8")))
+                item_action.setForeground(QBrush(QColor("#71717A")))
             self.table.setItem(row, 5, item_action)
 
             # 6: 差异与决策依据
             reason_text = it.decision_reason or "-"
             item_reason = QTableWidgetItem(reason_text)
             item_reason.setToolTip(reason_text)
-            item_reason.setForeground(QBrush(QColor("#CBD5E1")))
+            item_reason.setForeground(QBrush(QColor("#52525B")))
             self.table.setItem(row, 6, item_reason)
 
             # 7: 快捷操作 (定位/打开 28px 居中容器)
@@ -364,7 +364,7 @@ class VersionDiffDialog(QDialog):
             btn_open = QPushButton("📂")
             btn_open.setToolTip("在文件管理器中定位")
             btn_open.setFixedSize(28, 28)
-            btn_open.setStyleSheet("QPushButton { background-color: #334155; border-radius: 4px; } QPushButton:hover { background-color: #475569; }")
+            btn_open.setStyleSheet("QPushButton { background-color: #F4F4F6; color: #27272A; border: 1px solid #E4E4E8; border-radius: 6px; } QPushButton:hover { background-color: #E8E8ED; }")
             btn_open.clicked.connect(lambda _, p=it.path: self._locate_in_explorer(p))
             op_layout.addWidget(btn_open)
 
@@ -375,8 +375,8 @@ class VersionDiffDialog(QDialog):
         if self.cluster.ai_evaluated:
             self.lbl_status_badge.setText("🤖 AI 核心编排器已完成多版本研判")
             self.lbl_status_badge.setStyleSheet("""
-                background-color: #065F46;
-                color: #34D399;
+                background-color: #ECFDF3;
+                color: #15803D;
                 font-weight: bold;
                 font-size: 12px;
                 border-radius: 4px;
@@ -386,8 +386,8 @@ class VersionDiffDialog(QDialog):
         else:
             self.lbl_status_badge.setText("⚠️ AI 编排器离线/本地事实模式 (不越权)")
             self.lbl_status_badge.setStyleSheet("""
-                background-color: #78350F;
-                color: #FBBF24;
+                background-color: #FFFBEB;
+                color: #B45309;
                 font-weight: bold;
                 font-size: 12px;
                 border-radius: 4px;
@@ -404,7 +404,7 @@ class VersionDiffDialog(QDialog):
         self.progress_bar.show()
         self.lbl_status_badge.setText("🤖 正在请求 AI 核心编排器研判各版本演进语义...")
         self.lbl_status_badge.setStyleSheet("""
-            background-color: #0369A1;
+            background-color: #DF721A;
             color: #FFFFFF;
             font-weight: bold;
             font-size: 12px;

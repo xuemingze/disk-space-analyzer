@@ -76,15 +76,30 @@ def format_size(size_bytes: int) -> str:
     return f"{size:.2f} {units[unit_index]}"
 
 
-def categorize_file_by_ext(file_path: Path) -> str:
-    """根据文件扩展名归类文件类别"""
-    ext = file_path.suffix.lower()
-    for category, ext_set in EXTENSION_CATEGORIES.items():
-        if ext in ext_set:
-            return category
-    return "其他文件"
+from functools import lru_cache
+
+# 预构建 O(1) 扩展名反查表，加速海量文件扫描分类
+_EXT_TO_CATEGORY = {}
+for _cat_name, _ext_set in EXTENSION_CATEGORIES.items():
+    for _e in _ext_set:
+        _EXT_TO_CATEGORY[_e.lower()] = _cat_name
 
 
+def categorize_file_by_ext(file_path) -> str:
+    """根据文件扩展名 O(1) 归类文件类别（兼容 Path / 文件路径 str / 纯扩展名 str）"""
+    if isinstance(file_path, Path):
+        ext = file_path.suffix.lower()
+    elif isinstance(file_path, str):
+        if file_path.startswith(".") and os.sep not in file_path and "/" not in file_path:
+            ext = file_path.lower()
+        else:
+            ext = os.path.splitext(file_path)[1].lower()
+    else:
+        ext = str(file_path).lower()
+    return _EXT_TO_CATEGORY.get(ext, "其他文件")
+
+
+@lru_cache(maxsize=256)
 def normalize_unified_category(cat: str) -> str:
     """将底层扩展名分类与业务高阶分类归一化收敛为统一高阶全景资产分类"""
     c = (cat or "").strip()

@@ -40,7 +40,7 @@ class MigrationDialog(QDialog):
 
         # 顶部标题
         title_lbl = QLabel("📦 智能迁移：无损释放 C 盘存储空间")
-        title_lbl.setStyleSheet("font-size: 16px; font-weight: bold; color: #38BDF8;")
+        title_lbl.setStyleSheet("font-size: 18px; font-weight: 700; color: #18181B;")
         layout.addWidget(title_lbl)
 
         # 目标路径选择
@@ -69,7 +69,7 @@ class MigrationDialog(QDialog):
         audit_layout.setSpacing(8)
 
         self.audit_summary_label = QLabel("正在扫描目标磁盘可用容量与潜在冲突...")
-        self.audit_summary_label.setStyleSheet("color: #E2E8F0; font-size: 12px; font-weight: bold;")
+        self.audit_summary_label.setStyleSheet("color: #27272A; font-size: 12.5px; font-weight: 600;")
         audit_layout.addWidget(self.audit_summary_label)        # 快捷方式与注册表选择表
         self.assoc_table = QTableWidget()
         self.assoc_table.setColumnCount(6)
@@ -129,7 +129,7 @@ class MigrationDialog(QDialog):
         self.log_text = QTextEdit()
         self.log_text.setReadOnly(True)
         
-        self.log_text.setStyleSheet("background-color: #0F172A; font-family: Consolas, monospace; font-size: 11px;")
+        self.log_text.setStyleSheet("background-color: #FAFAFC; color: #27272A; border: 1px solid #EAEAEF; border-radius: 8px; font-family: Consolas, monospace; font-size: 11.5px;")
         layout.addWidget(self.log_text)
 
         # 底部操作栏
@@ -140,7 +140,7 @@ class MigrationDialog(QDialog):
         self.rollback_btn.clicked.connect(self.execute_rollback)
         
         self.start_btn = QPushButton("🚀 确认并开始智能迁移")
-        self.start_btn.setStyleSheet("font-size: 13px; font-weight: bold; background-color: #059669; border-color: #10B981; padding: 8px 20px;")
+        self.start_btn.setStyleSheet("font-size: 13px; font-weight: 700; background-color: #F08328; color: #FFFFFF; border: none; border-radius: 9px; padding: 8px 20px;")
         self.start_btn.clicked.connect(self.start_migration)
         
         self.cancel_btn = QPushButton("⏹️ 中止")
@@ -246,7 +246,7 @@ class MigrationDialog(QDialog):
             row += 1
 
     def append_log(self, msg: str, level: str = "info"):
-        color = "#10B981" if level == "success" else ("#F59E0B" if level == "warn" else ("#EF4444" if level == "error" else "#CBD5E1"))
+        color = "#15803D" if level == "success" else ("#D97706" if level == "warn" else ("#DC2626" if level == "error" else "#3F3F46"))
         self.log_text.append(f'<span style="color: {color};">{msg}</span>')
         sb = self.log_text.verticalScrollBar()
         sb.setValue(sb.maximum())

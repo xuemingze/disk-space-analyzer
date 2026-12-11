@@ -47,9 +47,9 @@ class AiAuditRoutingPage(QWidget):
         # 头部标题
         header_box = QVBoxLayout()
         lbl_title = QLabel("🌐 AI 审查机制与全域生态拓扑路由 (AI Auditor & Topology Routing)")
-        lbl_title.setStyleSheet("font-size: 16px; font-weight: bold; color: #38BDF8;")
+        lbl_title.setStyleSheet("font-size: 16px; font-weight: bold; color: #D96B16;")
         lbl_desc = QLabel("人为操控 AI 审查准则与自定义 Prompt，结合全局主路由知识库实现 0 Token 秒级精准归档。")
-        lbl_desc.setStyleSheet("color: #94A3B8; font-size: 12px;")
+        lbl_desc.setStyleSheet("color: #71717A; font-size: 12px;")
         header_box.addWidget(lbl_title)
         header_box.addWidget(lbl_desc)
         main_layout.addLayout(header_box)
@@ -61,12 +61,12 @@ class AiAuditRoutingPage(QWidget):
         policy_group.setStyleSheet("""
             QGroupBox {
                 font-weight: bold;
-                color: #38BDF8;
-                border: 1px solid #334155;
+                color: #D96B16;
+                border: 1px solid #EAEAEF;
                 border-radius: 6px;
                 margin-top: 6px;
                 padding-top: 10px;
-                background-color: #0F172A;
+                background-color: #FAFAFC;
             }
             QGroupBox::title {
                 subcontrol-origin: margin;
@@ -81,25 +81,25 @@ class AiAuditRoutingPage(QWidget):
         # 控制行 1: 开关与阈值
         row1 = QHBoxLayout()
         self.chk_enabled = QCheckBox("启用 AI 智能审查机制 (AI Audit Engine Enabled)")
-        self.chk_enabled.setStyleSheet("color: #F8FAFC; font-size: 12px;")
+        self.chk_enabled.setStyleSheet("color: #18181B; font-size: 12px;")
         self.chk_enabled.setChecked(self.policy_config.enabled)
         row1.addWidget(self.chk_enabled)
 
         self.chk_strip = QCheckBox("严格剥离原材料与中转容器名 (如 '共用文件', 'Downloads', '待分类')")
-        self.chk_strip.setStyleSheet("color: #F8FAFC; font-size: 12px;")
+        self.chk_strip.setStyleSheet("color: #18181B; font-size: 12px;")
         self.chk_strip.setChecked(self.policy_config.strict_strip_staging_containers)
         row1.addWidget(self.chk_strip)
 
         row1.addStretch()
 
         conf_lbl = QLabel("置信度阈值:")
-        conf_lbl.setStyleSheet("color: #94A3B8; font-size: 12px;")
+        conf_lbl.setStyleSheet("color: #71717A; font-size: 12px;")
         self.spin_conf = QDoubleSpinBox()
         self.spin_conf.setRange(0.10, 1.00)
         self.spin_conf.setSingleStep(0.05)
         self.spin_conf.setValue(self.policy_config.confidence_threshold)
         self.spin_conf.setFixedWidth(75)
-        self.spin_conf.setStyleSheet("background: #1E293B; color: #F8FAFC; border: 1px solid #334155; border-radius: 4px; padding: 2px;")
+        self.spin_conf.setStyleSheet("background: #FFFFFF; color: #18181B; border: 1px solid #EAEAEF; border-radius: 4px; padding: 2px;")
         row1.addWidget(conf_lbl)
         row1.addWidget(self.spin_conf)
 
@@ -108,7 +108,7 @@ class AiAuditRoutingPage(QWidget):
         # 控制行 2: 自定义 Prompt 提示词
         row2 = QHBoxLayout()
         prompt_lbl = QLabel("自定义 Prompt 审查准则:")
-        prompt_lbl.setStyleSheet("color: #94A3B8; font-size: 12px;")
+        prompt_lbl.setStyleSheet("color: #71717A; font-size: 12px;")
         row2.addWidget(prompt_lbl)
 
         self.txt_prompt = QLineEdit()
@@ -116,33 +116,33 @@ class AiAuditRoutingPage(QWidget):
         self.txt_prompt.setText(self.policy_config.custom_instruction_prompt)
         self.txt_prompt.setStyleSheet("""
             QLineEdit {
-                background: #1E293B;
-                color: #F8FAFC;
-                border: 1px solid #334155;
+                background: #FFFFFF;
+                color: #18181B;
+                border: 1px solid #EAEAEF;
                 border-radius: 4px;
                 padding: 4px 8px;
                 font-size: 12px;
             }
             QLineEdit:focus {
-                border-color: #38BDF8;
+                border-color: #F08328;
             }
         """)
         row2.addWidget(self.txt_prompt, 1)
 
         btn_reset_policy = QPushButton("恢复默认")
-        btn_reset_policy.setStyleSheet("background: #1E293B; color: #94A3B8; border: 1px solid #334155; border-radius: 4px; padding: 4px 10px; font-size: 11px;")
+        btn_reset_policy.setStyleSheet("background: #FFFFFF; color: #71717A; border: 1px solid #EAEAEF; border-radius: 4px; padding: 4px 10px; font-size: 11px;")
         btn_reset_policy.clicked.connect(self._reset_policy_defaults)
         row2.addWidget(btn_reset_policy)
 
         btn_save_policy = QPushButton("💾 保存策略并生效")
-        btn_save_policy.setStyleSheet("background: #0284C7; color: white; font-weight: bold; border-radius: 4px; padding: 4px 14px; font-size: 12px;")
+        btn_save_policy.setStyleSheet("background: #F08328; color: white; font-weight: bold; border-radius: 4px; padding: 4px 14px; font-size: 12px;")
         btn_save_policy.clicked.connect(self._save_policy)
         row2.addWidget(btn_save_policy)
 
         policy_layout.addLayout(row2)
 
         self.lbl_policy_status = QLabel("🟢 AI 审查策略运行中：已启用")
-        self.lbl_policy_status.setStyleSheet("color: #10B981; font-size: 11px;")
+        self.lbl_policy_status.setStyleSheet("color: #1E9E5A; font-size: 11px;")
         policy_layout.addWidget(self.lbl_policy_status)
 
         main_layout.addWidget(policy_group)
@@ -154,12 +154,12 @@ class AiAuditRoutingPage(QWidget):
         routing_group.setStyleSheet("""
             QGroupBox {
                 font-weight: bold;
-                color: #38BDF8;
-                border: 1px solid #334155;
+                color: #D96B16;
+                border: 1px solid #EAEAEF;
                 border-radius: 6px;
                 margin-top: 6px;
                 padding-top: 10px;
-                background-color: #0F172A;
+                background-color: #FAFAFC;
             }
             QGroupBox::title {
                 subcontrol-origin: margin;
@@ -178,15 +178,15 @@ class AiAuditRoutingPage(QWidget):
         self.edt_search.textChanged.connect(self.refresh_table)
         self.edt_search.setStyleSheet("""
             QLineEdit {
-                background: #1E293B;
-                color: #F8FAFC;
-                border: 1px solid #334155;
+                background: #FFFFFF;
+                color: #18181B;
+                border: 1px solid #EAEAEF;
                 border-radius: 4px;
                 padding: 5px 10px;
                 font-size: 12px;
             }
             QLineEdit:focus {
-                border-color: #38BDF8;
+                border-color: #F08328;
             }
         """)
         toolbar.addWidget(self.edt_search, 2)
@@ -197,7 +197,7 @@ class AiAuditRoutingPage(QWidget):
         self.cbo_prov_filter.addItem("AI自学 (AI_LEARNED)", KnowledgeProvenance.AI_LEARNED.value)
         self.cbo_prov_filter.addItem("系统内置 (SYSTEM_BUILTIN)", KnowledgeProvenance.SYSTEM_BUILTIN.value)
         self.cbo_prov_filter.currentIndexChanged.connect(self.refresh_table)
-        self.cbo_prov_filter.setStyleSheet("background: #1E293B; color: #F8FAFC; border: 1px solid #334155; border-radius: 4px; padding: 4px 6px;")
+        self.cbo_prov_filter.setStyleSheet("background: #FFFFFF; color: #18181B; border: 1px solid #EAEAEF; border-radius: 4px; padding: 4px 6px;")
         toolbar.addWidget(self.cbo_prov_filter, 1)
 
         self.cbo_morph_filter = QComboBox()
@@ -206,15 +206,15 @@ class AiAuditRoutingPage(QWidget):
         self.cbo_morph_filter.addItem("密封集合", MorphologyType.SEALED_COLLECTIVE.value)
         self.cbo_morph_filter.addItem("离散媒体", MorphologyType.LOOSE_MEDIA.value)
         self.cbo_morph_filter.currentIndexChanged.connect(self.refresh_table)
-        self.cbo_morph_filter.setStyleSheet("background: #1E293B; color: #F8FAFC; border: 1px solid #334155; border-radius: 4px; padding: 4px 6px;")
+        self.cbo_morph_filter.setStyleSheet("background: #FFFFFF; color: #18181B; border: 1px solid #EAEAEF; border-radius: 4px; padding: 4px 6px;")
         toolbar.addWidget(self.cbo_morph_filter, 1)
 
         toolbar.addSpacing(6)
 
-        btn_style = "background: #1E293B; color: #F8FAFC; border: 1px solid #334155; border-radius: 4px; padding: 5px 12px; font-size: 12px;"
+        btn_style = "background: #FFFFFF; color: #18181B; border: 1px solid #EAEAEF; border-radius: 4px; padding: 5px 12px; font-size: 12px;"
         
         self.btn_add = QPushButton("➕ 新增")
-        self.btn_add.setStyleSheet("background: #0284C7; color: white; font-weight: bold; border-radius: 4px; padding: 5px 12px; font-size: 12px;")
+        self.btn_add.setStyleSheet("background: #F08328; color: white; font-weight: bold; border-radius: 4px; padding: 5px 12px; font-size: 12px;")
         self.btn_add.clicked.connect(self._add_rule)
         toolbar.addWidget(self.btn_add)
 
@@ -248,7 +248,7 @@ class AiAuditRoutingPage(QWidget):
 
         # 统计标签
         self.lbl_stats = QLabel("当前主规则: 0 条")
-        self.lbl_stats.setStyleSheet("color: #94A3B8; font-size: 12px;")
+        self.lbl_stats.setStyleSheet("color: #71717A; font-size: 12px;")
         routing_layout.addWidget(self.lbl_stats)
 
         # 核心表格
@@ -289,24 +289,24 @@ class AiAuditRoutingPage(QWidget):
 
         self.table.setStyleSheet("""
             QTableWidget {
-                background: #0B1120;
-                color: #F8FAFC;
-                border: 1px solid #334155;
+                background: #FFFFFF;
+                color: #18181B;
+                border: 1px solid #EAEAEF;
                 border-radius: 4px;
-                gridline-color: #1E293B;
-                selection-background-color: #1E3A8A;
-                selection-color: #FFFFFF;
+                gridline-color: #F0F0F4;
+                selection-background-color: #FFF3E6;
+                selection-color: #18181B;
                 font-size: 12px;
             }
             QHeaderView::section {
-                background-color: #1E293B;
-                color: #94A3B8;
+                background-color: #FFFFFF;
+                color: #71717A;
                 font-weight: bold;
                 font-size: 12px;
                 padding: 6px;
                 border: none;
-                border-right: 1px solid #334155;
-                border-bottom: 1px solid #334155;
+                border-right: 1px solid #EAEAEF;
+                border-bottom: 1px solid #EAEAEF;
             }
         """)
 
@@ -314,7 +314,7 @@ class AiAuditRoutingPage(QWidget):
 
         # 提示栏
         tip_lbl = QLabel("🛡️ 顶格统治力法则：用户就地手动修改的规则为 USER_CONFIRMED (P1)，拥有最高统治优先级，永不被 AI 自动覆盖。")
-        tip_lbl.setStyleSheet("color: #38BDF8; font-size: 11px;")
+        tip_lbl.setStyleSheet("color: #D96B16; font-size: 11px;")
         routing_layout.addWidget(tip_lbl)
 
         main_layout.addWidget(routing_group, 1)
@@ -383,8 +383,8 @@ class AiAuditRoutingPage(QWidget):
         self.lbl_stats.setText(
             f"主规则总计: <b>{len(rules)}</b> 条 (当前筛选: {len(filtered_rules)} 条) | "
             f"<span style='color: #F59E0B;'>用户锁定: {user_conf_count}</span> | "
-            f"<span style='color: #38BDF8;'>AI自学: {ai_learned_count}</span> | "
-            f"<span style='color: #94A3B8;'>内置: {sys_builtin_count}</span>"
+            f"<span style='color: #D96B16;'>AI自学: {ai_learned_count}</span> | "
+            f"<span style='color: #71717A;'>内置: {sys_builtin_count}</span>"
         )
 
         self.table.setRowCount(len(filtered_rules))
@@ -423,7 +423,7 @@ class AiAuditRoutingPage(QWidget):
 
             # Col 4: Category
             item_cat = QTableWidgetItem(r.target_category)
-            item_cat.setForeground(QBrush(QColor("#38BDF8")))
+            item_cat.setForeground(QBrush(QColor("#0284C7")))
             item_cat.setToolTip(r.target_category)
             self.table.setItem(row_idx, 4, item_cat)
 
@@ -437,11 +437,11 @@ class AiAuditRoutingPage(QWidget):
             item_prov = QTableWidgetItem(prov_text)
             item_prov.setTextAlignment(Qt.AlignCenter)
             if r.provenance == KnowledgeProvenance.USER_CONFIRMED:
-                item_prov.setForeground(QBrush(QColor("#F59E0B")))
+                item_prov.setForeground(QBrush(QColor("#D97706")))
             elif r.provenance == KnowledgeProvenance.AI_LEARNED:
-                item_prov.setForeground(QBrush(QColor("#38BDF8")))
+                item_prov.setForeground(QBrush(QColor("#0284C7")))
             else:
-                item_prov.setForeground(QBrush(QColor("#94A3B8")))
+                item_prov.setForeground(QBrush(QColor("#71717A")))
             self.table.setItem(row_idx, 6, item_prov)
 
             # Col 7: Hits & time

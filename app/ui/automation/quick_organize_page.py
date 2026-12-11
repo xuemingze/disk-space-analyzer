@@ -43,9 +43,9 @@ class QuickOrganizePage(QWidget):
         header_layout = QHBoxLayout()
         top_box = QVBoxLayout()
         lbl_title = QLabel("⚡ 快速整理入口 (Quick Organize)")
-        lbl_title.setStyleSheet("font-size: 16px; font-weight: bold; color: #38BDF8;")
+        lbl_title.setStyleSheet("font-size: 16px; font-weight: bold; color: #D96B16;")
         lbl_desc = QLabel("针对高频杂乱系统目录提供一键分析与整理入口；一键扫描后展示完整预览与人工确认")
-        lbl_desc.setStyleSheet("color: #94A3B8; font-size: 12px;")
+        lbl_desc.setStyleSheet("color: #71717A; font-size: 12px;")
         top_box.addWidget(lbl_title)
         top_box.addWidget(lbl_desc)
         header_layout.addLayout(top_box)
@@ -55,17 +55,17 @@ class QuickOrganizePage(QWidget):
         btn_routing = QPushButton("🌐 拓扑路由知识库")
         btn_routing.setStyleSheet("""
             QPushButton {
-                background-color: #1E293B;
-                color: #F8FAFC;
-                border: 1px solid #334155;
+                background-color: #FFFFFF;
+                color: #18181B;
+                border: 1px solid #EAEAEF;
                 border-radius: 4px;
                 padding: 6px 14px;
                 font-size: 12px;
                 font-weight: 500;
             }
             QPushButton:hover {
-                background-color: #334155;
-                border-color: #38BDF8;
+                background-color: #EAEAEF;
+                border-color: #F08328;
             }
         """)
         btn_routing.clicked.connect(self._open_routing_viewer)
@@ -88,7 +88,7 @@ class QuickOrganizePage(QWidget):
 
         # 安全提示
         tip = QLabel("🛡️ 快速整理安全规约：一键操作只负责「一键扫描并打开规划预览」，必须经由您的复核与勾选确认后才会落盘执行。")
-        tip.setStyleSheet("color: #38BDF8; font-size: 12px; background: #0F172A; padding: 10px; border-radius: 6px; border: 1px solid #1E293B;")
+        tip.setStyleSheet("color: #D96B16; font-size: 12px; background: #FAFAFC; padding: 10px; border-radius: 6px; border: 1px solid #EAEAEF;")
         main_layout.addWidget(tip)
 
     def _create_preset_card(self, preset: QuickPreset) -> QFrame:
@@ -96,13 +96,13 @@ class QuickOrganizePage(QWidget):
         frame = QFrame()
         frame.setStyleSheet("""
             QFrame {
-                background: #1E293B;
-                border: 1px solid #334155;
+                background: #FFFFFF;
+                border: 1px solid #EAEAEF;
                 border-radius: 8px;
                 padding: 14px;
             }
             QFrame:hover {
-                border-color: #38BDF8;
+                border-color: #F08328;
             }
         """)
         layout = QVBoxLayout(frame)
@@ -113,7 +113,7 @@ class QuickOrganizePage(QWidget):
         lbl_icon = QLabel(preset.icon)
         lbl_icon.setStyleSheet("font-size: 24px;")
         lbl_name = QLabel(preset.name)
-        lbl_name.setStyleSheet("font-size: 15px; font-weight: bold; color: #F8FAFC;")
+        lbl_name.setStyleSheet("font-size: 15px; font-weight: bold; color: #18181B;")
         header_row.addWidget(lbl_icon)
         header_row.addWidget(lbl_name)
         header_row.addStretch()
@@ -122,13 +122,13 @@ class QuickOrganizePage(QWidget):
         # 说明
         lbl_desc = QLabel(preset.description)
         lbl_desc.setWordWrap(True)
-        lbl_desc.setStyleSheet("color: #94A3B8; font-size: 12px; line-height: 140%;")
+        lbl_desc.setStyleSheet("color: #71717A; font-size: 12px; line-height: 140%;")
         layout.addWidget(lbl_desc)
 
         # 路径选择与微调
         path_row = QHBoxLayout()
         path_input = QLineEdit(preset.path)
-        path_input.setStyleSheet("background: #0F172A; color: #CBD5E1; border: 1px solid #334155; border-radius: 3px; padding: 4px;")
+        path_input.setStyleSheet("background: #FAFAFC; color: #52525B; border: 1px solid #EAEAEF; border-radius: 3px; padding: 4px;")
         btn_browse = QPushButton("更改...")
         btn_browse.setStyleSheet("padding: 4px 8px;")
         btn_browse.clicked.connect(lambda _, inp=path_input: self._browse_dir(inp))
@@ -142,14 +142,14 @@ class QuickOrganizePage(QWidget):
         btn_run = QPushButton(f"⚡ 一键分析与整理预览")
         btn_run.setStyleSheet("""
             QPushButton {
-                background-color: #0284C7;
+                background-color: #F08328;
                 color: white;
                 font-weight: bold;
                 padding: 8px 16px;
                 border-radius: 4px;
             }
             QPushButton:hover {
-                background-color: #0369A1;
+                background-color: #DF721A;
             }
         """)
         btn_run.clicked.connect(lambda _, inp=path_input, p=preset: self._run_quick_organize(inp.text().strip(), p.name))

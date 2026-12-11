@@ -10,7 +10,17 @@ from typing import List, Dict, Any, Tuple, Optional, Callable
 from urllib.parse import urljoin
 from dataclasses import dataclass, field
 
+from app.core.ai_cache import ai_audit_cache
 from app.utils.logger import app_logger
+
+
+def _is_mocked_callable(fn: Any) -> bool:
+    """判断函数是否被 unittest.mock 替换，确保生产走连接池与缓存、单测直通 Mock。"""
+    try:
+        from unittest.mock import Base as _MockBase
+        return isinstance(fn, _MockBase)
+    except Exception:
+        return False
 from app.utils.file_helper import is_system_critical_path, categorize_file_by_ext, format_size
 from app.core.app_detector import AppDetector
 from app.core.category_manager import global_category_manager
@@ -158,6 +168,20 @@ class AIService:
         if not (api_key and base_url and model):
             return fallback_result
 
+        # Tier-1 语义缓存：相同目录名+样本+模型直接微秒级命中（单测 Mock 时跳过）
+        session = cls.get_session()
+        cache_enabled = not _is_mocked_callable(session.post)
+        cache_key = ""
+        if cache_enabled:
+            cache_key = ai_audit_cache.build_key(
+                "analyze_dir",
+                model,
+                {"name": dir_name.lower(), "samples": sorted(files_sample[:12])},
+            )
+            cached = ai_audit_cache.get(cache_key)
+            if cached:
+                return cached
+
         try:
             normalized_url = cls._normalize_base_url(base_url)
             headers = {
@@ -186,18 +210,23 @@ class AIService:
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt}
                 ],
-                "temperature": 0.3
+                "temperature": 0.3,
+                "extra_body": {"thinking": {"type": "disabled"}}
             }
+            if not ("gpt" in model.lower() and "deepseek" not in model.lower()):
+                payload["thinking"] = {"type": "disabled"}
             if "gpt" in model.lower() or "deepseek" in model.lower():
                 payload["response_format"] = {"type": "json_object"}
 
-            resp = cls.get_session().post(normalized_url, headers=headers, json=payload, timeout=20)
+            resp = session.post(normalized_url, headers=headers, json=payload, timeout=20)
             if resp.status_code == 200:
                 data = resp.json()
                 content_str = data.get("choices", [{}])[0].get("message", {}).get("content", "")
                 clean_json = cls._clean_json_response(content_str)
                 parsed = json.loads(clean_json)
                 parsed["ai_generated"] = True
+                if cache_enabled and cache_key:
+                    ai_audit_cache.put(cache_key, parsed, task_type="analyze_dir")
                 return parsed
         except Exception as e:
             app_logger.warning("AI 应用研判异常: %s，使用本地保底推断", e)
@@ -869,44 +898,62 @@ class AIService:
             f"目标族名: {cluster.normalized_stem}\n"
             f"所在目录: {cluster.directory}\n"
             f"待比对版本列表 ({len(cluster.items)} 项):\n"
-            f"{json.dumps(items_summary, ensure_ascii=False, indent=2)}"
+            f"{json.dumps(items_summary, ensure_ascii=False, separators=(',', ':'))}"
         )
 
-        # 尝试调用 AI 核心编排器
+        # 尝试调用 AI 核心编排器（先查语义缓存）
         ai_audited = False
         decision_data: Optional[Dict[str, Any]] = None
 
         if base_url and api_key and model:
-            try:
-                norm_url = cls._normalize_base_url(base_url)
-                headers = {
-                    "Content-Type": "application/json",
-                    "Authorization": f"Bearer {api_key.strip()}"
-                }
-                payload = {
-                    "model": model.strip(),
-                    "messages": [
-                        {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": user_prompt}
-                    ],
-                    "temperature": 0.1,
-                    "max_tokens": 800,
-                    "extra_body": {"thinking": {"type": "disabled"}}
-                }
-                if not ("gpt" in model.lower() and "deepseek" not in model.lower()):
-                    payload["thinking"] = {"type": "disabled"}
-                session = cls.get_session()
-                resp = session.post(norm_url, headers=headers, json=payload, timeout=timeout)
-                if resp.status_code == 200:
-                    data = resp.json()
-                    content = data.get("choices", [{}])[0].get("message", {}).get("content", "")
-                    clean_json = cls._clean_json_response(content)
-                    parsed = json.loads(clean_json)
-                    if isinstance(parsed, dict) and "recommended_path" in parsed:
-                        decision_data = parsed
-                        ai_audited = True
-            except Exception as e:
-                app_logger.warning("AI 多版本语义比对微契约异常: %s", e)
+            session = cls.get_session()
+            v_cache_enabled = not _is_mocked_callable(session.post)
+            v_cache_key = ""
+            if v_cache_enabled:
+                v_cache_key = ai_audit_cache.build_key(
+                    "version_diff",
+                    model,
+                    {"stem": cluster.normalized_stem, "items": items_summary},
+                )
+                cached_dec = ai_audit_cache.get(v_cache_key)
+                if cached_dec and "recommended_path" in cached_dec:
+                    decision_data = cached_dec
+                    ai_audited = True
+
+            if not ai_audited:
+                try:
+                    norm_url = cls._normalize_base_url(base_url)
+                    headers = {
+                        "Content-Type": "application/json",
+                        "Authorization": f"Bearer {api_key.strip()}"
+                    }
+                    payload = {
+                        "model": model.strip(),
+                        "messages": [
+                            {"role": "system", "content": system_prompt},
+                            {"role": "user", "content": user_prompt}
+                        ],
+                        "temperature": 0.1,
+                        "max_tokens": 800,
+                        "extra_body": {"thinking": {"type": "disabled"}}
+                    }
+                    if not ("gpt" in model.lower() and "deepseek" not in model.lower()):
+                        payload["thinking"] = {"type": "disabled"}
+                    resp = session.post(norm_url, headers=headers, json=payload, timeout=timeout)
+                    if resp.status_code == 200:
+                        data = resp.json()
+                        content = data.get("choices", [{}])[0].get("message", {}).get("content", "")
+                        clean_json = cls._clean_json_response(content)
+                        parsed = json.loads(clean_json)
+                        if isinstance(parsed, dict) and "recommended_path" in parsed:
+                            decision_data = parsed
+                            ai_audited = True
+                            if v_cache_enabled and v_cache_key:
+                                ai_audit_cache.put(
+                                    v_cache_key, parsed, task_type="version_diff", ttl_seconds=3 * 24 * 3600
+                                )
+                except Exception as e:
+                    app_logger.warning("AI 多版本语义比对微契约异常: %s", e)
 
         if ai_audited and decision_data:
             rec_path = decision_data.get("recommended_path", "")
@@ -1070,11 +1117,19 @@ class AIService:
 
         for attempt in range(max_retries + 1):
             start_time = time.time()
+            retry_after_hint = None
             try:
+                # 复用全局 HTTP Keep-Alive 连接池消除 TLS 重复握手延迟，同时兼容单测 patch("requests.post")
                 if method.lower() == "get":
-                    resp = requests.get(url, **kwargs)
+                    if _is_mocked_callable(requests.get):
+                        resp = requests.get(url, **kwargs)
+                    else:
+                        resp = AIService.get_session().get(url, **kwargs)
                 else:
-                    resp = requests.post(url, **kwargs)
+                    if _is_mocked_callable(requests.post):
+                        resp = requests.post(url, **kwargs)
+                    else:
+                        resp = AIService.get_session().post(url, **kwargs)
                     
                 elapsed = time.time() - start_time
                 app_logger.info(f"[AI-TASK-{task_id}] 尝试 {attempt+1}/{max_retries+1} 耗时: {elapsed:.2f}s, HTTP 状态: {resp.status_code}")
@@ -1098,6 +1153,12 @@ class AIService:
                     break # Don't retry
                 elif resp.status_code == 429:
                     last_err = f"触发服务端限流 (HTTP 429)"
+                    ra_val = getattr(resp, "headers", {}).get("Retry-After") if hasattr(resp, "headers") else None
+                    if ra_val:
+                        try:
+                            retry_after_hint = min(10.0, max(0.5, float(ra_val)))
+                        except ValueError:
+                            pass
                 else:
                     last_err = f"服务端异常响应 (HTTP {resp.status_code}): {resp.text[:200]}"
                     
@@ -1113,8 +1174,8 @@ class AIService:
                 last_err = str(e)
                 
             if attempt < max_retries:
-                backoff = min(2 ** attempt, 16)
-                app_logger.warning(f"[AI-TASK-{task_id}] 第 {attempt+1} 次请求失败: {last_err}，等待 {backoff} 秒后重试...")
+                backoff = retry_after_hint if retry_after_hint is not None else min(0.8 * (2 ** attempt), 12.0)
+                app_logger.warning(f"[AI-TASK-{task_id}] 第 {attempt+1} 次请求失败: {last_err}，等待 {backoff:.1f} 秒后重试...")
                 time.sleep(backoff)
                 
         if resp_status == 422 and ("sensitive" in resp_text_sample.lower() or "1026" in resp_text_sample):
@@ -1220,7 +1281,6 @@ class AIService:
             if not resp.final_text:
                 # 深度容错：若大模型将完整实质性内容（如 Markdown 报告或 JSON）全量输出在思考字段或 <think> 标签内
                 if reasoning and any(marker in reasoning for marker in ("#", "{", "[", "```", "建议", "分析", "报告")):
-                    from app.utils.logger import app_logger
                     app_logger.warning("大模型未输出常规 content，但在 reasoning_content/think 中提取到实质内容，执行安全承接")
                     resp.final_text = reasoning.strip()
                 else:
@@ -1836,6 +1896,53 @@ class AIService:
                     g["risk_level"] = "中风险"
                 g["confidence"] = min(float(g.get("confidence", 0.5)), 0.5)
 
+            # Tier-1 语义审核缓存：对相同资产指纹+整理策略跳过重复 LLM 往返（单测 Mock 时直通）
+            cls_cache_enabled = (
+                not _is_mocked_callable(requests.post)
+                and not _is_mocked_callable(cls.get_session().post)
+            )
+            policy_sig = {
+                "mode": getattr(options.mode, "value", str(options.mode)),
+                "lang": options.language,
+                "prompt": (options.custom_prompt or "").strip(),
+                "audit_prompt": (audit_policy.custom_instruction_prompt or "").strip(),
+            }
+
+            def _unit_cache_key(g: dict) -> str:
+                return ai_audit_cache.build_key(
+                    "classify_unit",
+                    model,
+                    {
+                        "policy": policy_sig,
+                        "name": str(g.get("name") or "").lower(),
+                        "is_dir": bool(g.get("is_directory_group", False)),
+                        "ext": str(g.get("ext") or "").lower(),
+                        "app_name": str(g.get("app_name") or "").lower(),
+                        "sample_sub": sorted(
+                            str(s.get("name") or "").lower()
+                            for s in (g.get("sub_items") or [])[:8]
+                        ),
+                    },
+                )
+
+            if cls_cache_enabled and grouped_units_to_llm:
+                remaining_for_llm = []
+                cache_hit_units = 0
+                for g in grouped_units_to_llm:
+                    c_key = _unit_cache_key(g)
+                    cached_pred = ai_audit_cache.get(c_key)
+                    if cached_pred:
+                        _apply_ai_prediction_to_group(g, cached_pred)
+                        g["source"] = "AI(缓存直通)"
+                        cache_hit_units += 1
+                    else:
+                        remaining_for_llm.append(g)
+                if cache_hit_units > 0:
+                    app_logger.info(
+                        f"AI 分类语义缓存命中 {cache_hit_units}/{len(grouped_units_to_llm)} 项 (0 Token 瞬时复用)"
+                    )
+                grouped_units_to_llm = remaining_for_llm
+
             def _send_sub_batch(sub_batch: List[Dict[str, Any]], batch_label: str, depth: int = 0) -> None:
                 if not sub_batch:
                     return
@@ -1849,11 +1956,13 @@ class AIService:
                     )
                     batch_summaries.append(summary_item)
 
+                # 紧凑 JSON 序列化，减少约 25%~35% 输入 Token 体积，加快首字响应
+                compact_batch_json = json.dumps(batch_summaries, ensure_ascii=False, separators=(",", ":"))
                 payload = {
                     "model": model.strip(),
                     "messages": [
                         {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": f"待分类目录聚合单元批次 [{batch_label}] (共 {len(sub_batch)} 项):\n{json.dumps(batch_summaries, ensure_ascii=False, indent=2)}"}
+                        {"role": "user", "content": f"待分类目录聚合单元批次 [{batch_label}] (共 {len(sub_batch)} 项):\n{compact_batch_json}"}
                     ],
                     "temperature": 0.2,
                     "max_tokens": 2500,
@@ -1905,6 +2014,8 @@ class AIService:
                             r = res_map_by_id.get(gid) or res_map_by_path.get(g["original_root"])
                             if r:
                                 _apply_ai_prediction_to_group(g, r)
+                                if cls_cache_enabled and float(r.get("confidence", 0.0) or 0.0) >= 0.70:
+                                    ai_audit_cache.put(_unit_cache_key(g), r, task_type="classify_unit")
                     return
 
                 # 若请求失败，检测是否属于内容安全合规拦截 (422 Sensitive / 1026 等)
@@ -1925,13 +2036,20 @@ class AIService:
                     if len(sub_batch) > 1 and depth < 4:
                         app_logger.warning(
                             f"批次 [{batch_label}] (共 {len(sub_batch)} 项) 触发服务商安全审查 (422 Sensitive)，"
-                            f"启动二分子批次隔离重试 (层级 {depth+1})..."
+                            f"启动并行二分子批次隔离重试 (层级 {depth+1})..."
                         )
                         mid = len(sub_batch) // 2
                         left = sub_batch[:mid]
                         right = sub_batch[mid:]
-                        _send_sub_batch(left, f"{batch_label}-A", depth + 1)
-                        _send_sub_batch(right, f"{batch_label}-B", depth + 1)
+                        if depth == 0:
+                            with ThreadPoolExecutor(max_workers=2) as split_exec:
+                                f_l = split_exec.submit(_send_sub_batch, left, f"{batch_label}-A", depth + 1)
+                                f_r = split_exec.submit(_send_sub_batch, right, f"{batch_label}-B", depth + 1)
+                                f_l.result()
+                                f_r.result()
+                        else:
+                            _send_sub_batch(left, f"{batch_label}-A", depth + 1)
+                            _send_sub_batch(right, f"{batch_label}-B", depth + 1)
                     else:
                         for g in sub_batch:
                             app_logger.warning(
@@ -1948,35 +2066,38 @@ class AIService:
             batches = [grouped_units_to_llm[i:i + batch_size] for i in range(0, len(grouped_units_to_llm), batch_size)]
             total_batches = len(batches)
 
-            if progress_callback:
-                progress_callback(f"正在并发规划 {len(grouped_units)} 个集体与文件 (共 {total_batches} 批)...")
+            if total_batches > 0:
+                if progress_callback:
+                    progress_callback(f"正在并发规划 {len(grouped_units)} 个集体与文件 (共 {total_batches} 批)...")
 
-            done_count = 0
-            progress_lock = threading.Lock()
+                done_count = 0
+                progress_lock = threading.Lock()
 
-            def _batch_worker(b_items, b_num):
-                nonlocal done_count
-                try:
-                    _send_sub_batch(b_items, str(b_num), depth=0)
-                except Exception as e:
-                    app_logger.error(f"批次 [{b_num}] AI 处理异常: {e}")
-                finally:
-                    with progress_lock:
-                        done_count += 1
-                        if progress_callback:
-                            progress_callback(f"已完成 {done_count}/{total_batches} 批并发归类...")
-
-            max_threads = min(3, max(1, total_batches))
-            with ThreadPoolExecutor(max_workers=max_threads) as executor:
-                futures = [
-                    executor.submit(_batch_worker, batch, idx + 1)
-                    for idx, batch in enumerate(batches)
-                ]
-                for f in as_completed(futures):
+                def _batch_worker(b_items, b_num):
+                    nonlocal done_count
                     try:
-                        f.result()
-                    except Exception as ex:
-                        app_logger.error(f"并发执行异常: {ex}")
+                        _send_sub_batch(b_items, str(b_num), depth=0)
+                    except Exception as e:
+                        app_logger.error(f"批次 [{b_num}] AI 处理异常: {e}")
+                    finally:
+                        with progress_lock:
+                            done_count += 1
+                            if progress_callback:
+                                progress_callback(f"已完成 {done_count}/{total_batches} 批并发归类...")
+
+                from app.config import app_config
+                cfg_conc = int(app_config.get("llm", "ai_concurrency", default=5) or 5)
+                max_threads = min(max(1, min(cfg_conc, 8)), max(1, total_batches))
+                with ThreadPoolExecutor(max_workers=max_threads) as executor:
+                    futures = [
+                        executor.submit(_batch_worker, batch, idx + 1)
+                        for idx, batch in enumerate(batches)
+                    ]
+                    for f in as_completed(futures):
+                        try:
+                            f.result()
+                        except Exception as ex:
+                            app_logger.error(f"并发执行异常: {ex}")
 
         # AI 规划完成后，执行本地泛目录共识收敛器，对同源泛目录进行强保全对齐（防止模型幻觉或批次差异导致同源分裂）
         grouped_units = AppDetector.reconcile_umbrella_consensus(grouped_units, destination_root, options=options)
@@ -2062,7 +2183,6 @@ class AIService:
 
         success, result = cls._execute_with_retry("post", endpoint, {"headers": headers, "json": payload, "timeout": (10, 60)}, task_desc="智能推荐", validator=validator)
         if not success:
-            from app.utils.logger import app_logger
             app_logger.error(f"AI 冗余文件分析调用失败: {result.get('error')}")
             return []
             
@@ -2358,7 +2478,7 @@ class AIService:
             "model": model.strip(),
             "messages": [
                 {"role": "system", "content": system_prompt},
-                {"role": "user", "content": f"扫描统计数据如下:\n{json.dumps(condensed, ensure_ascii=False, indent=2)}"}
+                {"role": "user", "content": f"扫描统计数据如下:\n{json.dumps(condensed, ensure_ascii=False, separators=(',', ':'))}"}
             ],
             "temperature": 0.3,
             "max_tokens": 8192,

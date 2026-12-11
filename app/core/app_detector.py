@@ -5,7 +5,9 @@ from pathlib import Path
 from typing import List, Dict, Any, Tuple, Optional, Set
 from collections import defaultdict
 
-from app.utils.file_helper import is_system_critical_path, format_size, categorize_file_by_ext
+from app.utils.file_helper import (
+    is_system_critical_path, format_size, categorize_file_by_ext, INSTALLER_PATTERN
+)
 from app.utils.logger import app_logger
 from app.core.organize_models import (
     OrganizeOptions, OrganizeMode, extract_file_content_sample, sanitize_subpath
@@ -201,15 +203,20 @@ KNOWN_APP_PATTERNS = [
         "rationale_template": "命中 Blender 3D 建模配置与插件"
     },
 
-    # 10. 系统级临时与日志
+    # 10. 系统级临时与日志及现代开发缓存
     {
         "app_name": "系统与应用临时缓存",
         "category": "系统临时与日志/Temp",
-        "patterns": [r"\AppData\Local\Temp", r"\Windows\Temp", r"\repair-backups", r"\.cache\codex-runtimes"],
+        "patterns": [
+            r"\AppData\Local\Temp", r"\Windows\Temp", r"\repair-backups", r"\.cache\codex-runtimes",
+            r"\AppData\Local\uv\cache", r"\.cache\uv", r"\.cache\puppeteer",
+            r"\.cache\ms-playwright", r"\.cache\huggingface",
+            r"\.pytest_cache", r"\.mypy_cache", r"\.ruff_cache"
+        ],
         "marker_files": [],
         "default_risk": "低风险",
         "is_cache": True,
-        "rationale_template": "命中 Windows 或第三方应用标准临时文件目录"
+        "rationale_template": "命中系统、浏览器运行时或开发工具链标准缓存目录"
     }
 ]
 
@@ -310,6 +317,17 @@ NARROW_ENTITY_SUFFIX_PATTERN = re.compile(
 )
 
 
+# 通用占位/暂存/杂项目录名：严禁在广义容器下被盲目整体封印为“业务实体集体”
+_GENERIC_NON_ENTITY_NAMES = {
+    "新建文件夹", "new folder", "temp", "tmp", "cache", "caches", "logs", "log",
+    "misc", "other", "others", "未分类", "待整理", "杂项", "临时", "临时文件",
+    "回收站", "trash", "recycle", "test", "tests", "demo", "demos", "sample", "samples"
+}
+_GENERIC_NEW_FOLDER_RE = re.compile(r"^(新建文件夹|new\s*folder)(\s*\(\d+\)|\s*\d+)?$", re.I)
+_YEAR_OR_QUARTER_GROUP_RE = re.compile(r"^(19|20)\d{2}(年)?$|^q[1-4]$|^第[一二三四1-4]季度$", re.I)
+_VERSION_WRAPPER_RE = re.compile(r"(v\d+|_v\d+|-\d+\.\d+|\b(19|20)\d{2}\b|^q[1-4]$)", re.I)
+
+
 class AppDetector:
     """
     负责智能识别文件/目录所属的 App、软件或工具链，
@@ -320,6 +338,7 @@ class AppDetector:
     def match_broad_container(cls, name: str) -> Optional[Tuple[str, Dict[str, Any]]]:
         """
         判断一个目录名是否属于“广义分类容器”（如：项目、多媒体、电影、游戏、设计、财务、学习）。
+        优化：ASCII 英文词干要求完整词边界匹配，杜绝 vscode/webapp/device/apple/pygame 等误判为大抽屉。
         返回: (分类标识, 分类配置字典) 或 None
         """
         if not name:
@@ -328,13 +347,32 @@ class AppDetector:
         # 若带有明确日期、月份、版本（如 10月发票, 2026财务, v1.0, 7月），说明是具体业务账套或实例，绝非广义大抽屉容器
         if re.search(r"(\d+月|\d{4}|v\d+|_v\d+)", n_clean):
             return None
+        if n_clean.startswith("新建") or _GENERIC_NEW_FOLDER_RE.match(n_clean):
+            return None
+
+        # 仅复数/明确容器类英文词允许在 2 词组合（如 my_apps, dev-projects）中作为后缀命中；
+        # 单数词（如 app, tool, live2d, code, dev）仅允许整名精确匹配，杜绝 test_app / live2d_character 被误判为大抽屉
+        _PLURAL_CONTAINER_ASCII = {
+            "apps", "software", "softwares", "tools", "utilities", "applications", "programs",
+            "installers", "packages", "setups", "projects", "repos", "repositories", "workspace",
+            "videos", "movies", "assets", "images", "photos", "textures", "models",
+            "games", "contracts", "invoices", "bills", "docs", "documents", "books",
+            "backups", "archives", "snapshots"
+        }
+        ascii_tokens = [t for t in re.split(r"[\s_\-\.]+", n_clean) if t]
 
         for key, info in BROAD_CONTAINER_TAXONOMY.items():
             if n_clean in info["keywords"]:
                 return key, info
             for kw in info["keywords"]:
-                if len(kw) >= 2 and (n_clean == kw or n_clean.endswith(kw) or n_clean.startswith(kw)):
-                    if len(n_clean) <= len(kw) + 3:
+                if len(kw) < 2:
+                    continue
+                if kw.isascii():
+                    if len(ascii_tokens) == 2 and ascii_tokens[1] == kw and kw in _PLURAL_CONTAINER_ASCII:
+                        return key, info
+                else:
+                    # 中文广义容器允许短前后缀组合（如 我的项目、学术资料、软件安装包、设计素材）
+                    if (n_clean == kw or n_clean.endswith(kw) or n_clean.startswith(kw)) and len(n_clean) <= len(kw) + 3:
                         return key, info
         return None
 
@@ -445,6 +483,46 @@ class AppDetector:
         if dname_lower in {"_internal", "internal", "__pycache__"}:
             return None
 
+        # 单次高速目录浅层窥探（合并原先多次 exists + scandir，兼顾准确率与扫描吞吐）
+        direct_files_lower: Set[str] = set()
+        direct_dirs_lower: Set[str] = set()
+        direct_file_names: List[str] = []
+        direct_dir_entries = []
+        exe_files: List[Path] = []
+        has_accompanying_dll = False
+        model_file = None
+
+        try:
+            with os.scandir(norm_dir) as it:
+                for entry in it:
+                    try:
+                        if entry.is_file(follow_symlinks=False):
+                            low_f = entry.name.lower()
+                            direct_files_lower.add(low_f)
+                            direct_file_names.append(entry.name)
+                            if low_f.endswith(".exe"):
+                                exe_files.append(Path(entry.path))
+                            elif low_f.endswith(".dll") or low_f.endswith(".pyd"):
+                                has_accompanying_dll = True
+                            if model_file is None and (
+                                low_f.endswith(".model3.json")
+                                or low_f.endswith(".model.json")
+                                or low_f.endswith(".cdi3.json")
+                                or low_f.endswith(".physics3.json")
+                            ):
+                                model_file = entry.name
+                        elif entry.is_dir(follow_symlinks=False):
+                            direct_dirs_lower.add(entry.name.lower())
+                            direct_dir_entries.append(entry)
+                    except (OSError, PermissionError):
+                        continue
+        except (OSError, PermissionError):
+            return None
+
+        # 空目录（既无直接文件也无子目录）绝不误判为实体集体
+        if not direct_files_lower and not direct_dirs_lower:
+            return None
+
         # 1. 检测依赖生态与缓存工具链原子目录 (如 node_modules, .git, venv)
         if dname_lower == "node_modules":
             return {
@@ -483,7 +561,7 @@ class AppDetector:
             }
 
         # 检查 Python 虚拟运行环境
-        if (p / "pyvenv.cfg").exists() or dname_lower in {".venv", "venv", ".virtualenvs"}:
+        if "pyvenv.cfg" in direct_files_lower or dname_lower in {".venv", "venv", ".virtualenvs"}:
             return {
                 "is_collective": True,
                 "collective_type": "运行环境集体",
@@ -501,14 +579,20 @@ class AppDetector:
                 "require_confirmation": True
             }
 
-        # 检查匹配 KNOWN_APP_PATTERNS
+        # 检查匹配 KNOWN_APP_PATTERNS（修复多级路径模式原逻辑失效 Bug，支持尾路径精确匹配）
+        norm_dir_lower = norm_dir.lower()
         for rule in KNOWN_APP_PATTERNS:
             for pat in rule["patterns"]:
                 pat_clean = pat.lower().strip("\\/")
-                if pat_clean == dname_lower:
+                if "\\" in pat_clean:
+                    matched_pat = norm_dir_lower.endswith("\\" + pat_clean) or norm_dir_lower == pat_clean
+                else:
+                    matched_pat = (pat_clean == dname_lower)
+                if matched_pat:
                     return {
                         "is_collective": True,
-                        "collective_type": "生态工具链/依赖集体",
+                        "collective_type": "缓存集体" if rule.get("is_cache") else "生态工具链/依赖集体",
+                        "is_cache": bool(rule.get("is_cache")),
                         "software_name": rule["app_name"],
                         "directory_name": dname,
                         "primary_executable": "",
@@ -524,18 +608,6 @@ class AppDetector:
                     }
 
         # 1.5 检查 Live2D 虚拟角色模型与 AI 媒体实体资产 (.model3.json, .model.json, physics3.json)
-        model_file = None
-        try:
-            with os.scandir(norm_dir) as it:
-                for item_f in it:
-                    if item_f.is_file():
-                        low_f = item_f.name.lower()
-                        if low_f.endswith(".model3.json") or low_f.endswith(".model.json") or low_f.endswith(".cdi3.json") or low_f.endswith(".physics3.json"):
-                            model_file = item_f.name
-                            break
-        except Exception:
-            pass
-
         if model_file:
             clean_m = sanitize_subpath(dname)
             return {
@@ -556,24 +628,43 @@ class AppDetector:
             }
 
         # 2. 核心泛型机制：父子语义广义-狭义落差拓扑佐证机制 (Semantic Granularity Hierarchy Corroboration)
-        # 最高仲裁法则：若父级或上层属于明确的广义分类大抽屉 (如 app/MovedApps, backup/backups, finance/财务/商务, design/Live2D)：
-        # 当前狭义业务实体必须优先继承其父级大类的上位语义！
-        # 严禁将 backups 下的历史快照因包含 requirements.txt 误判为活跃开发工程；
-        # 严禁将 MovedApps 下的应用软件因缺少主目录 exe 散落为碎片文件！
+        # 增强守卫：
+        # - 通用占位/暂存目录 (如 新建文件夹, temp, misc, 未分类) 严禁盲封，放行扫描展开内部真实资产；
+        # - 纯年份/季度中间分组目录 (无直接文件且含 >=2 个子目录，如 2025/项目A, 2025/项目B) 放行展开；
+        # - 祖父目录回溯仅限直接父目录为版本/包装层时启用，防止跨层误封。
+        is_generic_placeholder = (
+            dname_lower in _GENERIC_NON_ENTITY_NAMES
+            or bool(_GENERIC_NEW_FOLDER_RE.match(dname_lower))
+            or (
+                bool(_YEAR_OR_QUARTER_GROUP_RE.match(dname_lower))
+                and not direct_files_lower
+                and len(direct_dirs_lower) >= 2
+            )
+        )
         try:
             parent_name = p.parent.name
             parent_broad = cls.match_broad_container(parent_name)
-            # 若直接父级是版本/包装目录（如 soft-platform_v1.0），向上回溯一级寻找广义祖先
-            if not parent_broad and len(p.parents) >= 2:
+            # 仅当直接父级是明确的版本/包装层（如 soft_v1.0, 2025, Q1）时，才向上回溯一级寻找广义祖先
+            if not parent_broad and len(p.parents) >= 2 and _VERSION_WRAPPER_RE.search(parent_name):
                 grand_name = p.parents[1].name
                 parent_broad = cls.match_broad_container(grand_name)
                 if parent_broad:
                     parent_name = grand_name
 
-            if parent_broad:
+            if parent_broad and not is_generic_placeholder:
                 broad_key, broad_info = parent_broad
                 clean_name = sanitize_subpath(dname)
                 prefix = broad_info.get("subpath_prefix", parent_name)
+
+                # 若目录下仅有多个独立安装包且无运行库，即便位于应用大抽屉下也绝不盲封为单个应用
+                non_installer_exes = [e for e in exe_files if not INSTALLER_PATTERN.search(e.name)]
+                if (
+                    broad_key == "app"
+                    and len(exe_files) >= 2
+                    and not non_installer_exes
+                    and not has_accompanying_dll
+                ):
+                    return None
 
                 # 2.1 归档与备份大抽屉 (backups, 归档备份, 历史备份) 下的实体：绝对强制上位赋权！
                 # 严禁因内部包含 requirements.txt 或 package.json 反客为主误判为活跃开发工程！
@@ -853,7 +944,7 @@ class AppDetector:
             }
 
         # 2.5 Python 工程 (pyproject.toml 或 requirements.txt)
-        if (p / "pyproject.toml").exists() or (p / "requirements.txt").exists():
+        if "pyproject.toml" in direct_files_lower or "requirements.txt" in direct_files_lower:
             clean_py = sanitize_subpath(dname)
             return {
                 "is_collective": True,
@@ -872,58 +963,191 @@ class AppDetector:
                 "require_confirmation": True
             }
 
+        # 2.6 更多现代开发与创作工程清单（CMake / .NET / Gradle / Flutter / Unity / Godot / Obsidian / Git 仓库根）
+        if "cmakelists.txt" in direct_files_lower:
+            clean_n = sanitize_subpath(dname)
+            return {
+                "is_collective": True,
+                "collective_type": "开发工程集体",
+                "software_name": f"{dname} (C/C++ CMake)",
+                "directory_name": dname,
+                "primary_executable": "",
+                "product_title": dname,
+                "manifest_project_name": dname,
+                "signature_type": "C/C++ (CMakeLists.txt)",
+                "suggested_category": "代码项目与依赖 (Dev & Code)",
+                "recommended_subpath": f"C_CPP工程/{clean_n}",
+                "reason": "检测到 CMakeLists.txt 构建清单，属于 C/C++ 工程整体",
+                "confidence": 0.94,
+                "risk_level": "需人工确认",
+                "require_confirmation": True
+            }
+
+        if any(f.endswith((".sln", ".csproj", ".vbproj")) for f in direct_files_lower):
+            clean_n = sanitize_subpath(dname)
+            return {
+                "is_collective": True,
+                "collective_type": "开发工程集体",
+                "software_name": f"{dname} (.NET/C# 工程)",
+                "directory_name": dname,
+                "primary_executable": "",
+                "product_title": dname,
+                "manifest_project_name": dname,
+                "signature_type": ".NET Solution/Project",
+                "suggested_category": "代码项目与依赖 (Dev & Code)",
+                "recommended_subpath": f"DotNet工程/{clean_n}",
+                "reason": "检测到 .sln/.csproj 解决方案文件，属于 .NET 开发工程整体",
+                "confidence": 0.94,
+                "risk_level": "需人工确认",
+                "require_confirmation": True
+            }
+
+        if "build.gradle" in direct_files_lower or "build.gradle.kts" in direct_files_lower:
+            clean_n = sanitize_subpath(dname)
+            return {
+                "is_collective": True,
+                "collective_type": "开发工程集体",
+                "software_name": f"{dname} (Gradle 工程)",
+                "directory_name": dname,
+                "primary_executable": "",
+                "product_title": dname,
+                "manifest_project_name": dname,
+                "signature_type": "Gradle Project",
+                "suggested_category": "代码项目与依赖 (Dev & Code)",
+                "recommended_subpath": f"Java工程/{clean_n}",
+                "reason": "检测到 build.gradle 构建清单，属于 Java/Kotlin/Android 工程整体",
+                "confidence": 0.94,
+                "risk_level": "需人工确认",
+                "require_confirmation": True
+            }
+
+        if "pubspec.yaml" in direct_files_lower:
+            clean_n = sanitize_subpath(dname)
+            return {
+                "is_collective": True,
+                "collective_type": "开发工程集体",
+                "software_name": f"{dname} (Flutter/Dart)",
+                "directory_name": dname,
+                "primary_executable": "",
+                "product_title": dname,
+                "manifest_project_name": dname,
+                "signature_type": "Flutter (pubspec.yaml)",
+                "suggested_category": "代码项目与依赖 (Dev & Code)",
+                "recommended_subpath": f"移动开发/{clean_n}",
+                "reason": "检测到 pubspec.yaml，属于 Flutter/Dart 工程整体",
+                "confidence": 0.94,
+                "risk_level": "需人工确认",
+                "require_confirmation": True
+            }
+
+        if ("assets" in direct_dirs_lower and "projectsettings" in direct_dirs_lower) or "project.godot" in direct_files_lower:
+            clean_n = sanitize_subpath(dname)
+            eng = "Godot" if "project.godot" in direct_files_lower else "Unity"
+            return {
+                "is_collective": True,
+                "collective_type": "开发工程集体",
+                "software_name": f"{dname} ({eng} 工程)",
+                "directory_name": dname,
+                "primary_executable": "",
+                "product_title": dname,
+                "manifest_project_name": dname,
+                "signature_type": f"{eng} Game Project",
+                "suggested_category": "游戏娱乐与资产 (Games & Entertainment)",
+                "recommended_subpath": f"游戏工程/{clean_n}",
+                "reason": f"检测到 {eng} 引擎工程结构，整盘原子保全",
+                "confidence": 0.96,
+                "risk_level": "需人工确认",
+                "require_confirmation": True
+            }
+
+        if ".obsidian" in direct_dirs_lower:
+            clean_n = sanitize_subpath(dname)
+            return {
+                "is_collective": True,
+                "collective_type": "业务实体集体",
+                "software_name": f"{dname} (Obsidian 知识库)",
+                "directory_name": dname,
+                "primary_executable": "",
+                "product_title": dname,
+                "manifest_project_name": dname,
+                "signature_type": "Obsidian Vault",
+                "suggested_category": "文档报表与账套 (Docs & Business)",
+                "recommended_subpath": f"知识文档/{clean_n}",
+                "reason": "检测到 .obsidian 配置目录，属于不可拆分个人知识库整体",
+                "confidence": 0.96,
+                "risk_level": "需人工确认",
+                "require_confirmation": True
+            }
+
+        if ".git" in direct_dirs_lower:
+            clean_n = sanitize_subpath(dname)
+            return {
+                "is_collective": True,
+                "collective_type": "开发工程集体",
+                "software_name": f"{dname} (Git 仓库工程)",
+                "directory_name": dname,
+                "primary_executable": "",
+                "product_title": dname,
+                "manifest_project_name": dname,
+                "signature_type": "Git Working Repository",
+                "suggested_category": "代码项目与依赖 (Dev & Code)",
+                "recommended_subpath": f"代码仓库/{clean_n}",
+                "reason": "检测到根目录包含 .git 版本库，判定为完整代码工程集体，杜绝源码碎片散落",
+                "confidence": 0.95,
+                "risk_level": "需人工确认",
+                "require_confirmation": True
+            }
+
         # 3. 检查独立绿色软件主程序与特征 (Standalone Executable / App Collectives)
-        # 兼容 PyInstaller 6+ (_internal), Nuitka, Electron, Qt, JRE, 及常见中英文伴生资源子目录
-        APP_COMPANION_DIRS = {
-            "_internal", "internal", "runtime", "app", "resources", "res",
-            "locales", "plugins", "platforms", "modules", "lib", "libs",
-            "bin", "share", "assets", "translations", "data", "database",
-            "组件", "插件", "模块", "部件", "数据", "配置", "资源"
+        # 区分强伴生运行目录与弱通用目录（避免普通文件夹里放了 "数据/" + "Setup.exe" 被误判为已安装应用）
+        STRONG_APP_COMPANION_DIRS = {
+            "_internal", "internal", "runtime", "resources", "res", "locales",
+            "plugins", "platforms", "modules", "lib", "libs", "bin",
+            "share", "translations", "jre", "jdk", "monobleedingedge",
+            "swiftshader", "electron", "组件", "插件", "模块", "部件"
         }
 
-        exe_files: List[Path] = []
-        has_accompanying_dll = False
-        has_companion_folder = False
+        has_companion_folder = any(dn in STRONG_APP_COMPANION_DIRS for dn in direct_dirs_lower)
         has_sub_dll = False
 
-        try:
-            with os.scandir(str(p)) as it:
-                for entry in it:
-                    if entry.is_file():
-                        low = entry.name.lower()
-                        if low.endswith(".exe"):
-                            exe_files.append(Path(entry.path))
-                        elif low.endswith(".dll") or low.endswith(".pyd"):
-                            has_accompanying_dll = True
-                    elif entry.is_dir():
-                        low = entry.name.lower()
-                        if low in APP_COMPANION_DIRS:
-                            has_companion_folder = True
-                        if not has_sub_dll:
-                            try:
-                                with os.scandir(entry.path) as sub_it:
-                                    for sub_e in sub_it:
-                                        if sub_e.is_file():
-                                            slow = sub_e.name.lower()
-                                            if slow.endswith(".dll") or slow.endswith(".pyd") or slow.endswith(".so"):
-                                                has_sub_dll = True
-                                                break
-                            except Exception:
-                                pass
+        if not has_accompanying_dll:
+            for d_entry in direct_dir_entries[:12]:
+                try:
+                    with os.scandir(d_entry.path) as sub_it:
+                        for sub_e in sub_it:
+                            if sub_e.is_file(follow_symlinks=False):
+                                slow = sub_e.name.lower()
+                                if slow.endswith((".dll", ".pyd", ".so", ".asar", ".pak")):
+                                    has_sub_dll = True
+                                    break
+                except (OSError, PermissionError):
+                    pass
+                if has_sub_dll:
+                    break
 
-            # 若根目录没有 exe，探查 bin/ 子目录
-            if not exe_files and (p / "bin").is_dir():
+        # 若根目录没有 exe，探查 bin/ 子目录
+        if not exe_files and "bin" in direct_dirs_lower:
+            try:
                 with os.scandir(str(p / "bin")) as it_bin:
                     for entry in it_bin:
-                        if entry.is_file() and entry.name.lower().endswith(".exe"):
+                        if entry.is_file(follow_symlinks=False) and entry.name.lower().endswith(".exe"):
                             exe_files.append(Path(entry.path))
                             has_companion_folder = True
-        except Exception:
-            pass
+            except (OSError, PermissionError):
+                pass
 
         if exe_files:
             helper_pattern = re.compile(r"^(unins\w*|uninstall|setup|install|update|crashpad\w*|elevate)\.exe$", re.I)
-            main_exes = [e for e in exe_files if not helper_pattern.match(e.name)] or exe_files
+            non_installer_exes = [
+                e for e in exe_files
+                if not helper_pattern.match(e.name) and not INSTALLER_PATTERN.search(e.name)
+            ]
+            # 若目录下所有 exe 都是独立安装程序（如 WeChatSetup.exe / ChromeSetup.exe）且无核心运行库，判定为安装包目录而非已安装软件
+            has_pyinstaller = ("_internal" in direct_dirs_lower) or ("base_library.zip" in direct_files_lower)
+            if not non_installer_exes and not has_accompanying_dll and not has_pyinstaller and not has_sub_dll:
+                return None
+
+            main_exes = non_installer_exes or [e for e in exe_files if not helper_pattern.match(e.name)] or exe_files
 
             # 准则三：PE 元数据多态异构判定法则 (PE Heterogeneity Test)
             # 若目录内存在 2 个及以上主要可执行文件，提取各文件软件产品名；

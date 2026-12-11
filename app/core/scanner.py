@@ -244,49 +244,86 @@ class HashTask(BaseScanTask):
             bytes_since_last_calc = 0
             
             use_cache = app_config.get("perf_options", "use_hash_cache", default=True)
+            pending_cache_writes = []
+
+            def _flush_cache_writes(force: bool = False):
+                if not use_cache or not pending_cache_writes:
+                    return
+                if force or len(pending_cache_writes) >= 64:
+                    hash_cache.put_hashes_batch(pending_cache_writes)
+                    pending_cache_writes.clear()
 
             with ThreadPoolExecutor(max_workers=self.concurrency) as executor:
                 for group in candidate_groups:
-                    if not self.check_pause_cancel(): return
-                    
+                    if not self.check_pause_cancel():
+                        _flush_cache_writes(force=True)
+                        return
+
+                    # 1. 单次批量 SQL 查询获取该组全部缓存的 (sample_hash, full_hash)
+                    cached_map = (
+                        hash_cache.get_hashes_batch(
+                            [(f["path"], f["size"], f["mtime"]) for f in group],
+                            self.hash_algorithm
+                        )
+                        if use_cache else {}
+                    )
+
+                    # 2. 并发计算未命中缓存的采样局部哈希（原为串行，现充分压满 I/O 并发）
                     sample_hash_map = defaultdict(list)
+                    partial_futures = {}
                     for finfo in group:
                         fpath = finfo["path"]
-                        s_hash, _ = hash_cache.get_hashes(fpath, finfo["size"], finfo["mtime"], self.hash_algorithm) if use_cache else (None, None)
+                        s_hash, _ = cached_map.get(fpath, (None, None))
                         if s_hash:
                             cache_hits += 1
+                            sample_hash_map[s_hash].append(finfo)
                         else:
-                            s_hash = calculate_partial_hash(fpath)
-                            if use_cache and s_hash:
-                                hash_cache.put_hashes(fpath, finfo["size"], finfo["mtime"], self.hash_algorithm, s_hash, None)
+                            partial_futures[executor.submit(calculate_partial_hash, fpath)] = finfo
+
+                    for future in as_completed(partial_futures):
+                        if not self.check_pause_cancel():
+                            _flush_cache_writes(force=True)
+                            return
+                        finfo = partial_futures[future]
+                        s_hash = future.result()
                         if s_hash:
                             sample_hash_map[s_hash].append(finfo)
+                            if use_cache:
+                                pending_cache_writes.append(
+                                    (finfo["path"], finfo["size"], finfo["mtime"], self.hash_algorithm, s_hash, None)
+                                )
 
                     for s_hash, sample_group in sample_hash_map.items():
-                        if not self.check_pause_cancel(): return
+                        if not self.check_pause_cancel():
+                            _flush_cache_writes(force=True)
+                            return
                         if len(sample_group) <= 1:
                             continue
-                            
+
                         full_hash_map = defaultdict(list)
                         future_to_finfo = {}
                         for finfo in sample_group:
                             fpath = finfo["path"]
-                            _, f_hash = hash_cache.get_hashes(fpath, finfo["size"], finfo["mtime"], self.hash_algorithm) if use_cache else (None, None)
+                            _, f_hash = cached_map.get(fpath, (None, None))
                             if f_hash:
                                 cache_hits += 1
                                 full_hash_map[f_hash].append(finfo)
                             else:
                                 future = executor.submit(calculate_file_hash, fpath, self.hash_algorithm)
                                 future_to_finfo[future] = finfo
-                                
+
                         for future in as_completed(future_to_finfo):
-                            if not self.check_pause_cancel(): return
+                            if not self.check_pause_cancel():
+                                _flush_cache_writes(force=True)
+                                return
                             finfo = future_to_finfo[future]
                             f_hash = future.result()
                             if f_hash:
                                 full_hash_map[f_hash].append(finfo)
                                 if use_cache:
-                                    hash_cache.put_hashes(finfo["path"], finfo["size"], finfo["mtime"], self.hash_algorithm, None, f_hash)
+                                    pending_cache_writes.append(
+                                        (finfo["path"], finfo["size"], finfo["mtime"], self.hash_algorithm, None, f_hash)
+                                    )
 
                         for f_hash, dup_files in full_hash_map.items():
                             if len(dup_files) > 1:
@@ -300,6 +337,8 @@ class HashTask(BaseScanTask):
                                         "group_id": gid, "is_original": (d_idx == 0),
                                         "copy_index": d_idx + 1, "total_copies": len(dup_files), "hash": f_hash
                                     }
+
+                    _flush_cache_writes(force=False)
 
                     group_bytes = group[0]["size"] * len(group)
                     processed_cand_bytes += group_bytes
@@ -316,8 +355,8 @@ class HashTask(BaseScanTask):
                         self.phase2_progress.emit(processed_cand_bytes, total_cand_bytes, speed_str, eta_sec, checked_groups_count, total_cand_groups)
                         hash_speed_timer = now
                         bytes_since_last_calc = 0
-                        
-                    time.sleep(0.001)
+
+            _flush_cache_writes(force=True)
                     
             self.finished_ok.emit({
                 "elapsed_seconds": round(time.time() - p2_start, 2),

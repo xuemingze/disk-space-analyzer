@@ -33,7 +33,7 @@ class PromoteCollectiveDialog(QDialog):
             QDialog { background-color: #ffffff; color: #1e293b; }
             QGroupBox { font-weight: bold; color: #334155; margin-top: 12px; }
             QRadioButton { font-size: 13px; color: #334155; padding: 4px; }
-            QRadioButton::indicator:checked { background-color: #2563eb; border: 2px solid #2563eb; }
+            QRadioButton::indicator:checked { background-color: #F08328; border: 2px solid #F08328; }
         """)
         self._init_ui()
 
@@ -126,8 +126,8 @@ class PromoteCollectiveDialog(QDialog):
         self.btn_ai_suggest = QPushButton("🤖 AI 智能研判推荐")
         self.btn_ai_suggest.setFixedHeight(30)
         self.btn_ai_suggest.setStyleSheet(
-            "QPushButton { background-color: #4f46e5; color: white; border-radius: 4px; font-weight: bold; padding: 0 10px; font-size: 11px; }"
-            "QPushButton:hover { background-color: #4338ca; }"
+            "QPushButton { background-color: #FFF3E6; color: #D96B16; border: 1px solid #FCD8B6; border-radius: 6px; font-weight: 600; padding: 0 10px; font-size: 11.5px; }"
+            "QPushButton:hover { background-color: #FFE7CE; }"
         )
         self.btn_ai_suggest.clicked.connect(self._on_ai_suggest_clicked)
 
@@ -163,13 +163,13 @@ class PromoteCollectiveDialog(QDialog):
         self.btn_cancel = QPushButton("取消")
         self.btn_cancel.setFixedHeight(32)
         self.btn_cancel.setFixedWidth(80)
-        self.btn_cancel.setStyleSheet("border: 1px solid #cbd5e1; border-radius: 4px;")
+        self.btn_cancel.setStyleSheet("background-color: #F4F4F6; color: #27272A; border: 1px solid #E4E4E8; border-radius: 8px;")
         self.btn_cancel.clicked.connect(self.reject)
 
         self.btn_confirm = QPushButton("✨ 确认收拢并沉淀")
         self.btn_confirm.setFixedHeight(32)
         self.btn_confirm.setStyleSheet(
-            "background-color: #2563eb; color: white; font-weight: bold; border-radius: 4px; padding: 0 16px;"
+            "background-color: #F08328; color: #FFFFFF; border: none; font-weight: 700; border-radius: 8px; padding: 0 18px;"
         )
         self.btn_confirm.clicked.connect(self._on_confirm_clicked)
 

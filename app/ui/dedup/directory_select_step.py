@@ -54,12 +54,12 @@ class DirectorySelectStep(QWidget):
         btn_bar = QHBoxLayout()
         self.btn_add_src = QPushButton("➕ 添加源目录")
         self.btn_add_src.setFixedHeight(30)
-        self.btn_add_src.setStyleSheet("background-color: #3b82f6; color: white; border-radius: 4px; padding: 0 12px; font-weight: bold;")
+        self.btn_add_src.setStyleSheet("background-color: #F08328; color: #FFFFFF; border: none; border-radius: 8px; padding: 0 14px; font-weight: 600;")
         self.btn_add_src.clicked.connect(self._add_source_dir)
 
         self.btn_clear_src = QPushButton("🗑️ 清空列表")
         self.btn_clear_src.setFixedHeight(30)
-        self.btn_clear_src.setStyleSheet("background-color: #f1f5f9; color: #64748b; border: 1px solid #cbd5e1; border-radius: 4px; padding: 0 10px;")
+        self.btn_clear_src.setStyleSheet("background-color: #F4F4F6; color: #52525B; border: 1px solid #E4E4E8; border-radius: 8px; padding: 0 12px;")
         self.btn_clear_src.clicked.connect(self._clear_sources)
 
         btn_bar.addWidget(self.btn_add_src)
@@ -163,7 +163,7 @@ class DirectorySelectStep(QWidget):
         self.btn_next = QPushButton("下一步: 启动联合索引与查重 ➔")
         self.btn_next.setFixedHeight(36)
         self.btn_next.setStyleSheet(
-            "background-color: #2563eb; color: white; font-weight: bold; border-radius: 6px; padding: 0 20px; font-size: 13px;"
+            "background-color: #F08328; color: #FFFFFF; border: none; font-weight: 700; border-radius: 9px; padding: 0 22px; font-size: 13.5px;"
         )
         self.btn_next.clicked.connect(self._on_next_clicked)
         bottom_bar.addWidget(self.btn_next)

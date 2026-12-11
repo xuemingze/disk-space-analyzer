@@ -134,23 +134,23 @@ class FileTableModel(QAbstractTableModel):
             
         elif role == Qt.ForegroundRole:
             if col == 1 and item.get("is_directory_collective"):
-                return QBrush(QColor("#A78BFA"))
+                return QBrush(QColor("#7C3AED"))
             elif col == 2:
-                return QBrush(QColor("#38BDF8")) # 天蓝多级分类树标签
+                return QBrush(QColor("#0284C7")) # 深蓝多级分类树标签
             elif col == 3:
-                return QBrush(QColor("#FBBF24")) # 琥珀金建议归档规划路径
+                return QBrush(QColor("#D96B16")) # 暖橙建议归档规划路径
             elif col == 5:
                 status = item.get("phase_status", "")
-                if "哈希已确认" in status: return QBrush(QColor("#10B981"))
-                elif "AI" in status or "原子保全" in status or "规则" in status: return QBrush(QColor("#38BDF8"))
-                else: return QBrush(QColor("#94A3B8"))
+                if "哈希已确认" in status: return QBrush(QColor("#15803D"))
+                elif "AI" in status or "原子保全" in status or "规则" in status: return QBrush(QColor("#0284C7"))
+                else: return QBrush(QColor("#71717A"))
             elif col == 6:
                 tag = item.get("tag", "")
-                if "重复副本" in tag: return QBrush(QColor("#F59E0B"))
-                elif "安全可清理" in tag or "临时" in tag: return QBrush(QColor("#10B981"))
-                elif "防撕裂" in tag or "保全" in tag: return QBrush(QColor("#818CF8"))
+                if "重复副本" in tag: return QBrush(QColor("#D97706"))
+                elif "安全可清理" in tag or "临时" in tag: return QBrush(QColor("#15803D"))
+                elif "防撕裂" in tag or "保全" in tag: return QBrush(QColor("#6D28D9"))
                 elif "已还原" in tag or "铭牌" in tag: return QBrush(QColor("#34D399"))
-                elif "归档" in tag or "自沉淀" in tag: return QBrush(QColor("#38BDF8"))
+                elif "归档" in tag or "自沉淀" in tag: return QBrush(QColor("#0284C7"))
                 
         elif role == Qt.ToolTipRole:
             if col == 0:
@@ -443,28 +443,44 @@ class FileSortFilterProxyModel(QSortFilterProxyModel):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.filter_kw = ""
+        self.filter_tokens: List[str] = []
+        self._search_cache: Dict[int, str] = {}
+
+    def invalidate_search_cache(self):
+        self._search_cache.clear()
 
     def set_filter_keyword(self, kw: str):
-        self.filter_kw = kw.strip().lower()
-        self.invalidateFilter()
+        if hasattr(self, "beginFilterChange") and hasattr(self, "endFilterChange"):
+            self.beginFilterChange()
+            self.filter_kw = kw.strip().lower()
+            self.filter_tokens = [t for t in self.filter_kw.split() if t]
+            self.endFilterChange()
+        else:
+            self.filter_kw = kw.strip().lower()
+            self.filter_tokens = [t for t in self.filter_kw.split() if t]
+            self.invalidateFilter()
 
     def filterAcceptsRow(self, source_row, source_parent):
-        if not self.filter_kw:
+        if not self.filter_tokens:
             return True
-        model = self.sourceModel()
-        item = model._data[source_row]
-        kw = self.filter_kw
-        
-        name = item.get("name", "").lower()
-        cat = item.get("category", "").lower()
-        subpath = str(item.get("target_subpath") or item.get("suggested_archive_path") or "").lower()
-        phase = item.get("phase_status", "").lower()
-        tag = item.get("tag", "").lower()
-        path = item.get("path", "").lower()
-        
-        if kw in name or kw in cat or kw in subpath or kw in phase or kw in tag or kw in path:
-            return True
-        return False
+        blob = self._search_cache.get(source_row)
+        if blob is None:
+            model = self.sourceModel()
+            item = model._data[source_row]
+            blob = "\x00".join((
+                str(item.get("name") or ""),
+                str(item.get("normalized_name") or ""),
+                str(item.get("category") or ""),
+                str(item.get("target_subpath") or item.get("suggested_archive_path") or ""),
+                str(item.get("phase_status") or ""),
+                str(item.get("tag") or ""),
+                str(item.get("path") or ""),
+            )).lower()
+            self._search_cache[source_row] = blob
+        for tok in self.filter_tokens:
+            if tok not in blob:
+                return False
+        return True
 
     def lessThan(self, left, right):
         col = left.column()
@@ -491,13 +507,13 @@ class PlanningPathItemDelegate(QStyledItemDelegate):
         editor = QLineEdit(parent)
         editor.setStyleSheet("""
             QLineEdit {
-                background-color: #0F172A;
-                color: #FBBF24;
-                font-weight: bold;
+                background-color: #FFFFFF;
+                color: #18181B;
+                font-weight: 600;
                 font-size: 12px;
                 padding: 2px 6px;
-                border: 2px solid #38BDF8;
-                border-radius: 4px;
+                border: 2px solid #F08328;
+                border-radius: 5px;
             }
         """)
         return editor
@@ -541,6 +557,11 @@ class FileDataGridWidget(QWidget):
         self._debounce_timer.setSingleShot(True)
         self._debounce_timer.setInterval(20)
         self._debounce_timer.timeout.connect(self._emit_selection_stats)
+
+        self._search_debounce_timer = QTimer(self)
+        self._search_debounce_timer.setSingleShot(True)
+        self._search_debounce_timer.setInterval(120)
+        self._search_debounce_timer.timeout.connect(lambda: self.apply_filter(self.search_input.text()))
         
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -551,11 +572,11 @@ class FileDataGridWidget(QWidget):
         filter_bar.setSpacing(8)
         
         self.search_input = QLineEdit()
-        self.search_input.setPlaceholderText("🔍 输入关键词快速过滤文件名、绝对路径、分类或处理阶段...")
-        self.search_input.textChanged.connect(self.apply_filter)
+        self.search_input.setPlaceholderText("🔍 输入关键词快速过滤（支持多词空格 AND 检索，如：缓存 .mp4）...")
+        self.search_input.textChanged.connect(lambda _: self._search_debounce_timer.start())
         
         self.stats_label = QLabel("共 0 个项目")
-        self.stats_label.setStyleSheet("color: #94A3B8; font-size: 12px;")
+        self.stats_label.setStyleSheet("color: #71717A; font-size: 12px;")
         
         filter_bar.addWidget(self.search_input, 1)
         filter_bar.addWidget(self.stats_label)
@@ -565,6 +586,9 @@ class FileDataGridWidget(QWidget):
         self.table_view = QTableView()
         # 全局设计铁律：坚决禁用白黑交叉混杂，保持统一清晰底色
         self.table_view.setAlternatingRowColors(False)
+        # 禁用单元格自动折行，彻底消除长命名因前缀空格换行而被固定行高截成 "[实体集体] ..." 的问题
+        self.table_view.setWordWrap(False)
+        self.table_view.setTextElideMode(Qt.ElideMiddle)
         self.table_view.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table_view.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.table_view.setSortingEnabled(True)
@@ -584,6 +608,8 @@ class FileDataGridWidget(QWidget):
         self.proxy_model.setSourceModel(self.source_model)
         self.table_view.setModel(self.proxy_model)
         
+        self.source_model.dataChanged.connect(lambda *_: self.proxy_model.invalidate_search_cache())
+        self.source_model.modelReset.connect(self.proxy_model.invalidate_search_cache)
         self.source_model.dataChanged.connect(self._schedule_selection_update)
         self.source_model.modelReset.connect(self._schedule_selection_update)
         self.proxy_model.layoutChanged.connect(self._update_stats_label)
@@ -622,15 +648,15 @@ class FileDataGridWidget(QWidget):
 
         col_configs = {
             0: (50, 60, QHeaderView.Fixed),           # 勾选
-            1: (280, 560, QHeaderView.Interactive),   # 资产项 / 实体名称
-            2: (180, 320, QHeaderView.Interactive),   # 高阶全景分类
-            3: (220, 420, QHeaderView.Interactive),   # 建议归档规划路径
-            4: (85, 140, QHeaderView.ResizeToContents),  # 占用大小
-            5: (140, 220, QHeaderView.ResizeToContents), # 治理形态与阶段
+            1: (340, 680, QHeaderView.Interactive),   # 资产项 / 实体名称（单行防折行 + 中间省略保留头尾）
+            2: (185, 320, QHeaderView.Interactive),   # 高阶全景分类
+            3: (240, 460, QHeaderView.Interactive),   # 建议归档规划路径
+            4: (106, 145, QHeaderView.Interactive),   # 占用大小（预留足宽避免 183.11 MB 省略）
+            5: (155, 240, QHeaderView.Interactive),   # 治理形态与阶段
             6: (180, 340, QHeaderView.Interactive),   # 治理标记 / 建议
-            7: (85, 140, QHeaderView.ResizeToContents),  # 查重分组
-            8: (130, 180, QHeaderView.ResizeToContents), # 修改时间
-            9: (260, 800, QHeaderView.Interactive),   # 完整绝对路径
+            7: (92, 140, QHeaderView.ResizeToContents),  # 查重分组
+            8: (136, 180, QHeaderView.ResizeToContents), # 修改时间
+            9: (280, 820, QHeaderView.Interactive),   # 完整绝对路径
         }
 
         for col, (min_w, max_w, mode) in col_configs.items():

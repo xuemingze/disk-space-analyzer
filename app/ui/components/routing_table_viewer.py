@@ -40,59 +40,59 @@ class AIAuditPolicyDialog(QDialog):
         self.resize(580, 480)
         self.setStyleSheet("""
             QDialog {
-                background-color: #0F172A;
-                color: #F8FAFC;
+                background-color: #F7F7F8;
+                color: #18181B;
             }
             QLabel {
-                color: #E2E8F0;
+                color: #27272A;
                 font-size: 12px;
             }
             QLineEdit, QTextEdit, QDoubleSpinBox {
-                background-color: #1E293B;
-                color: #F8FAFC;
-                border: 1px solid #334155;
+                background-color: #FFFFFF;
+                color: #18181B;
+                border: 1px solid #EAEAEF;
                 border-radius: 4px;
                 padding: 6px;
             }
             QLineEdit:focus, QTextEdit:focus, QDoubleSpinBox:focus {
-                border-color: #38BDF8;
+                border-color: #F08328;
             }
             QCheckBox {
-                color: #E2E8F0;
+                color: #27272A;
                 font-size: 13px;
                 spacing: 8px;
             }
             QCheckBox::indicator {
                 width: 18px;
                 height: 18px;
-                border: 1px solid #475569;
+                border: 1px solid #E4E4E8;
                 border-radius: 3px;
-                background-color: #1E293B;
+                background-color: #FFFFFF;
             }
             QCheckBox::indicator:checked {
-                background-color: #0284C7;
-                border-color: #38BDF8;
+                background-color: #F08328;
+                border-color: #F08328;
             }
             QPushButton {
-                background-color: #1E293B;
-                color: #F8FAFC;
-                border: 1px solid #334155;
+                background-color: #FFFFFF;
+                color: #18181B;
+                border: 1px solid #EAEAEF;
                 border-radius: 4px;
                 padding: 8px 16px;
                 font-size: 12px;
             }
             QPushButton:hover {
-                background-color: #334155;
-                border-color: #38BDF8;
+                background-color: #EAEAEF;
+                border-color: #F08328;
             }
             QPushButton#btn_save {
-                background-color: #0284C7;
+                background-color: #F08328;
                 color: #FFFFFF;
                 font-weight: bold;
-                border-color: #0369A1;
+                border-color: #DF721A;
             }
             QPushButton#btn_save:hover {
-                background-color: #0369A1;
+                background-color: #DF721A;
             }
         """)
         self.config = AIAuditPolicyConfig.get_instance()
@@ -104,11 +104,11 @@ class AIAuditPolicyDialog(QDialog):
         layout.setContentsMargins(20, 20, 20, 20)
 
         title_lbl = QLabel("AI 核心编排审核与自省控制台")
-        title_lbl.setStyleSheet("font-size: 16px; font-weight: bold; color: #38BDF8;")
+        title_lbl.setStyleSheet("font-size: 16px; font-weight: bold; color: #D96B16;")
         layout.addWidget(title_lbl)
 
         desc_lbl = QLabel("配置 AI 自动审查算法。AI 负责对扫描路径进行深度语义研判与纠偏，并反哺主路由表。")
-        desc_lbl.setStyleSheet("color: #94A3B8; font-size: 12px;")
+        desc_lbl.setStyleSheet("color: #71717A; font-size: 12px;")
         desc_lbl.setWordWrap(True)
         layout.addWidget(desc_lbl)
 
@@ -193,42 +193,42 @@ class RoutingRuleEditDialog(QDialog):
         self.resize(540, 420)
         self.setStyleSheet("""
             QDialog {
-                background-color: #0F172A;
-                color: #F8FAFC;
+                background-color: #F7F7F8;
+                color: #18181B;
             }
             QLabel {
-                color: #E2E8F0;
+                color: #27272A;
                 font-size: 12px;
                 min-width: 90px;
             }
             QLineEdit, QComboBox {
-                background-color: #1E293B;
-                color: #F8FAFC;
-                border: 1px solid #334155;
+                background-color: #FFFFFF;
+                color: #18181B;
+                border: 1px solid #EAEAEF;
                 border-radius: 4px;
                 padding: 6px;
                 font-size: 12px;
             }
             QLineEdit:focus, QComboBox:focus {
-                border-color: #38BDF8;
+                border-color: #F08328;
             }
             QPushButton {
-                background-color: #1E293B;
-                color: #F8FAFC;
-                border: 1px solid #334155;
+                background-color: #FFFFFF;
+                color: #18181B;
+                border: 1px solid #EAEAEF;
                 border-radius: 4px;
                 padding: 8px 18px;
                 font-size: 12px;
             }
             QPushButton:hover {
-                background-color: #334155;
-                border-color: #38BDF8;
+                background-color: #EAEAEF;
+                border-color: #F08328;
             }
             QPushButton#btn_ok {
-                background-color: #0284C7;
+                background-color: #F08328;
                 color: #FFFFFF;
                 font-weight: bold;
-                border-color: #0369A1;
+                border-color: #DF721A;
             }
         """)
         self.init_ui()
@@ -240,7 +240,7 @@ class RoutingRuleEditDialog(QDialog):
 
         title = "编辑主路由规则" if self.is_edit else "新增主路由规则"
         title_lbl = QLabel(title)
-        title_lbl.setStyleSheet("font-size: 15px; font-weight: bold; color: #38BDF8;")
+        title_lbl.setStyleSheet("font-size: 15px; font-weight: bold; color: #D96B16;")
         layout.addWidget(title_lbl)
 
         # 1. 特征匹配模式
@@ -392,65 +392,65 @@ class RoutingTableViewerDialog(QDialog):
         self.resize(1060, 640)
         self.setStyleSheet("""
             QDialog {
-                background-color: #0F172A;
-                color: #F8FAFC;
+                background-color: #F7F7F8;
+                color: #18181B;
             }
             QLabel {
-                color: #E2E8F0;
+                color: #27272A;
                 font-size: 12px;
             }
             QLineEdit, QComboBox {
-                background-color: #1E293B;
-                color: #F8FAFC;
-                border: 1px solid #334155;
+                background-color: #FFFFFF;
+                color: #18181B;
+                border: 1px solid #EAEAEF;
                 border-radius: 4px;
                 padding: 6px 10px;
                 font-size: 12px;
             }
             QLineEdit:focus, QComboBox:focus {
-                border-color: #38BDF8;
+                border-color: #F08328;
             }
             QPushButton {
-                background-color: #1E293B;
-                color: #F8FAFC;
-                border: 1px solid #334155;
+                background-color: #FFFFFF;
+                color: #18181B;
+                border: 1px solid #EAEAEF;
                 border-radius: 4px;
                 padding: 6px 14px;
                 font-size: 12px;
                 font-weight: 500;
             }
             QPushButton:hover {
-                background-color: #334155;
-                border-color: #38BDF8;
+                background-color: #EAEAEF;
+                border-color: #F08328;
             }
             QPushButton#btn_add {
-                background-color: #0284C7;
+                background-color: #F08328;
                 color: #FFFFFF;
                 font-weight: bold;
-                border-color: #0369A1;
+                border-color: #DF721A;
             }
             QPushButton#btn_add:hover {
-                background-color: #0369A1;
+                background-color: #DF721A;
             }
             QTableWidget {
-                background-color: #0B1120;
-                color: #F8FAFC;
-                border: 1px solid #334155;
+                background-color: #FFFFFF;
+                color: #18181B;
+                border: 1px solid #EAEAEF;
                 border-radius: 4px;
-                gridline-color: #1E293B;
-                selection-background-color: #1E3A8A;
-                selection-color: #FFFFFF;
+                gridline-color: #F0F0F4;
+                selection-background-color: #FFF3E6;
+                selection-color: #18181B;
                 font-size: 12px;
             }
             QHeaderView::section {
-                background-color: #1E293B;
-                color: #94A3B8;
+                background-color: #FFFFFF;
+                color: #71717A;
                 font-weight: bold;
                 font-size: 12px;
                 padding: 6px;
                 border: none;
-                border-right: 1px solid #334155;
-                border-bottom: 1px solid #334155;
+                border-right: 1px solid #EAEAEF;
+                border-bottom: 1px solid #EAEAEF;
             }
         """)
         self.routing_table = TopologyRoutingTable.instance()
@@ -466,9 +466,9 @@ class RoutingTableViewerDialog(QDialog):
         top_bar = QHBoxLayout()
         title_box = QVBoxLayout()
         lbl_title = QLabel("🌐 全局拓扑路由知识库与自省管理")
-        lbl_title.setStyleSheet("font-size: 16px; font-weight: bold; color: #38BDF8;")
+        lbl_title.setStyleSheet("font-size: 16px; font-weight: bold; color: #D96B16;")
         self.lbl_stats = QLabel("当前主规则: 0 条")
-        self.lbl_stats.setStyleSheet("color: #94A3B8; font-size: 12px;")
+        self.lbl_stats.setStyleSheet("color: #71717A; font-size: 12px;")
         title_box.addWidget(lbl_title)
         title_box.addWidget(self.lbl_stats)
         top_bar.addLayout(title_box)
@@ -577,7 +577,7 @@ class RoutingTableViewerDialog(QDialog):
         # 4. 底部说明与关闭栏
         bottom_bar = QHBoxLayout()
         tip_lbl = QLabel("🛡️ 铁律说明：用户就地手动修改的规则具有最高优先级 (USER_CONFIRMED)，绝对锁定且永不被 AI 自学覆盖。")
-        tip_lbl.setStyleSheet("color: #38BDF8; font-size: 11px;")
+        tip_lbl.setStyleSheet("color: #D96B16; font-size: 11px;")
         bottom_bar.addWidget(tip_lbl)
         bottom_bar.addStretch()
 
@@ -627,8 +627,8 @@ class RoutingTableViewerDialog(QDialog):
         self.lbl_stats.setText(
             f"主规则总计: <b>{len(rules)}</b> 条 (当前筛选呈现: {len(filtered_rules)} 条) | "
             f"<span style='color: #F59E0B;'>用户锁定: {user_conf_count}</span> | "
-            f"<span style='color: #38BDF8;'>AI自学: {ai_learned_count}</span> | "
-            f"<span style='color: #94A3B8;'>内置: {sys_builtin_count}</span>"
+            f"<span style='color: #D96B16;'>AI自学: {ai_learned_count}</span> | "
+            f"<span style='color: #71717A;'>内置: {sys_builtin_count}</span>"
         )
 
         self.table.setRowCount(len(filtered_rules))
@@ -667,7 +667,7 @@ class RoutingTableViewerDialog(QDialog):
 
             # Col 4: Category
             item_cat = QTableWidgetItem(r.target_category)
-            item_cat.setForeground(QBrush(QColor("#38BDF8")))
+            item_cat.setForeground(QBrush(QColor("#0284C7")))
             item_cat.setToolTip(r.target_category)
             self.table.setItem(row_idx, 4, item_cat)
 
@@ -681,11 +681,11 @@ class RoutingTableViewerDialog(QDialog):
             item_prov = QTableWidgetItem(prov_text)
             item_prov.setTextAlignment(Qt.AlignCenter)
             if r.provenance == KnowledgeProvenance.USER_CONFIRMED:
-                item_prov.setForeground(QBrush(QColor("#F59E0B")))  # 琥珀金
+                item_prov.setForeground(QBrush(QColor("#D97706")))  # 琥珀金
             elif r.provenance == KnowledgeProvenance.AI_LEARNED:
-                item_prov.setForeground(QBrush(QColor("#38BDF8")))  # 天蓝
+                item_prov.setForeground(QBrush(QColor("#0284C7")))  # 天蓝
             else:
-                item_prov.setForeground(QBrush(QColor("#94A3B8")))  # 灰
+                item_prov.setForeground(QBrush(QColor("#71717A")))  # 灰
             self.table.setItem(row_idx, 6, item_prov)
 
             # Col 7: Hits & time

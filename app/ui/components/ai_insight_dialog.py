@@ -115,7 +115,7 @@ class AIAssetInsightDialog(QDialog):
         row2.addWidget(lbl_p, 1)
         btn_copy = QPushButton("复制")
         btn_copy.setFixedSize(48, 22)
-        btn_copy.setStyleSheet("font-size: 10px; border: 1px solid #cbd5e1; border-radius: 3px;")
+        btn_copy.setStyleSheet("background-color: #F4F4F6; color: #27272A; font-size: 10.5px; border: 1px solid #E4E4E8; border-radius: 5px;")
         btn_copy.clicked.connect(lambda: QApplication.clipboard().setText(path))
         row2.addWidget(btn_copy)
         ic_layout.addLayout(row2)
@@ -127,7 +127,7 @@ class AIAssetInsightDialog(QDialog):
         self.progress_bar.setRange(0, 0)
         self.progress_bar.setFixedHeight(4)
         self.progress_bar.setTextVisible(False)
-        self.progress_bar.setStyleSheet("QProgressBar::chunk { background-color: #4f46e5; }")
+        self.progress_bar.setStyleSheet("QProgressBar::chunk { background-color: #F08328; }")
         layout.addWidget(self.progress_bar)
 
         # 4. AI 研判详情卡片
@@ -174,7 +174,7 @@ class AIAssetInsightDialog(QDialog):
         btn_close = QPushButton("关闭")
         btn_close.setFixedHeight(32)
         btn_close.setFixedWidth(70)
-        btn_close.setStyleSheet("border: 1px solid #cbd5e1; border-radius: 4px;")
+        btn_close.setStyleSheet("background-color: #F4F4F6; color: #27272A; border: 1px solid #E4E4E8; border-radius: 8px;")
         btn_close.clicked.connect(self.accept)
         bottom_bar.addWidget(btn_close)
 

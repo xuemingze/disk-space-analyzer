@@ -102,7 +102,7 @@ class TaskEditDialog(QDialog):
         layout.addLayout(form)
 
         tip = QLabel("🛡️ 安全保底：若选自动归档，内置独占锁与 Office/WPS 伴生锁探针将自动避让正在编辑或占用的文件。")
-        tip.setStyleSheet("color: #38BDF8; font-size: 12px; background: #0F172A; padding: 8px; border-radius: 4px;")
+        tip.setStyleSheet("color: #D96B16; font-size: 12px; background: #FAFAFC; padding: 8px; border-radius: 4px;")
         layout.addWidget(tip)
 
         btns = QHBoxLayout()
@@ -110,7 +110,7 @@ class TaskEditDialog(QDialog):
         btn_cancel = QPushButton("取消")
         btn_cancel.clicked.connect(self.reject)
         btn_ok = QPushButton("保存任务")
-        btn_ok.setStyleSheet("background-color: #2563EB; color: white; font-weight: bold; padding: 6px 16px;")
+        btn_ok.setStyleSheet("background-color: #F08328; color: white; font-weight: bold; padding: 6px 16px;")
         btn_ok.clicked.connect(self._save)
         btns.addWidget(btn_cancel)
         btns.addWidget(btn_ok)
@@ -175,9 +175,9 @@ class ScheduleTaskPage(QWidget):
         top_bar = QHBoxLayout()
         title_box = QVBoxLayout()
         lbl_title = QLabel("⏰ 计划任务 (Scheduled Tasks)")
-        lbl_title.setStyleSheet("font-size: 16px; font-weight: bold; color: #38BDF8;")
+        lbl_title.setStyleSheet("font-size: 16px; font-weight: bold; color: #D96B16;")
         lbl_desc = QLabel("定时扫描关键目录并生成整理提案；初期只做规划，确保数据安全可控")
-        lbl_desc.setStyleSheet("color: #94A3B8; font-size: 12px;")
+        lbl_desc.setStyleSheet("color: #71717A; font-size: 12px;")
         title_box.addWidget(lbl_title)
         title_box.addWidget(lbl_desc)
         top_bar.addLayout(title_box)
@@ -185,7 +185,7 @@ class ScheduleTaskPage(QWidget):
         top_bar.addStretch()
 
         self.btn_add_task = QPushButton("➕ 新建计划任务")
-        self.btn_add_task.setStyleSheet("background-color: #0284C7; color: white; font-weight: bold; padding: 8px 16px; border-radius: 4px;")
+        self.btn_add_task.setStyleSheet("background-color: #F08328; color: white; font-weight: bold; padding: 8px 16px; border-radius: 4px;")
         self.btn_add_task.clicked.connect(self._add_task)
         top_bar.addWidget(self.btn_add_task)
 
@@ -222,33 +222,33 @@ class ScheduleTaskPage(QWidget):
         self.task_table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.task_table.setStyleSheet("""
             QTableWidget {
-                background: #1E293B;
-                border: 1px solid #334155;
+                background: #FFFFFF;
+                border: 1px solid #EAEAEF;
                 border-radius: 6px;
-                gridline-color: #334155;
+                gridline-color: #F0F0F4;
             }
             QTableWidget::item {
                 padding: 4px 6px;
-                color: #F8FAFC;
+                color: #18181B;
             }
             QHeaderView::section {
-                background: #0F172A;
-                color: #94A3B8;
+                background: #FAFAFC;
+                color: #71717A;
                 font-weight: bold;
                 padding: 6px;
                 border: none;
-                border-bottom: 1px solid #334155;
+                border-bottom: 1px solid #EAEAEF;
             }
         """)
         main_layout.addWidget(self.task_table, 3)
 
         # 执行日志输出框
         log_group = QGroupBox("📋 调度与执行历史日志")
-        log_group.setStyleSheet("QGroupBox { font-weight: bold; color: #38BDF8; }")
+        log_group.setStyleSheet("QGroupBox { font-weight: bold; color: #D96B16; }")
         log_layout = QVBoxLayout(log_group)
         self.log_text = QTextEdit()
         self.log_text.setReadOnly(True)
-        self.log_text.setStyleSheet("background: #0F172A; color: #E2E8F0; font-family: monospace; font-size: 12px; border: 1px solid #1E293B;")
+        self.log_text.setStyleSheet("background: #FAFAFC; color: #27272A; font-family: monospace; font-size: 12px; border: 1px solid #EAEAEF;")
         log_layout.addWidget(self.log_text)
         main_layout.addWidget(log_group, 2)
 
@@ -293,17 +293,17 @@ class ScheduleTaskPage(QWidget):
                 }
                 """ if task.enabled else """
                 QPushButton {
-                    background: #475569;
-                    color: #CBD5E1;
+                    background: #F4F4F6;
+                    color: #52525B;
                     font-size: 12px;
                     border: none;
                     border-radius: 4px;
                 }
                 QPushButton:hover {
-                    background: #64748B;
+                    background: #E8E8ED;
                 }
                 QPushButton:pressed {
-                    background: #334155;
+                    background: #EAEAEF;
                 }
                 """
             )
@@ -333,7 +333,7 @@ class ScheduleTaskPage(QWidget):
             self.task_table.setItem(row, 4, item_cycle)
 
             mode_item = QTableWidgetItem("💡 仅提议" if task.propose_only else "⚡ 自动归档")
-            mode_item.setForeground(QColor("#38BDF8" if task.propose_only else "#10B981"))
+            mode_item.setForeground(QColor("#D96B16" if task.propose_only else "#15803D"))
             mode_item.setTextAlignment(Qt.AlignCenter)
             self.task_table.setItem(row, 5, mode_item)
 
@@ -353,17 +353,17 @@ class ScheduleTaskPage(QWidget):
             btn_run_now.setFixedSize(68, 28)
             btn_run_now.setStyleSheet("""
                 QPushButton {
-                    background: #0284C7;
+                    background: #F08328;
                     color: white;
                     font-size: 12px;
                     border: none;
                     border-radius: 4px;
                 }
                 QPushButton:hover {
-                    background: #0369A1;
+                    background: #DF721A;
                 }
                 QPushButton:pressed {
-                    background: #075985;
+                    background: #C86212;
                 }
             """)
             btn_run_now.clicked.connect(lambda _, t_id=task.id: self._run_now(t_id))
@@ -373,17 +373,17 @@ class ScheduleTaskPage(QWidget):
             btn_edit.setFixedSize(54, 28)
             btn_edit.setStyleSheet("""
                 QPushButton {
-                    background: #2563EB;
+                    background: #F08328;
                     color: white;
                     font-size: 12px;
                     border: none;
                     border-radius: 4px;
                 }
                 QPushButton:hover {
-                    background: #1D4ED8;
+                    background: #DF721A;
                 }
                 QPushButton:pressed {
-                    background: #1E40AF;
+                    background: #C86212;
                 }
             """)
             btn_edit.clicked.connect(lambda _, t=task: self._edit_task(t))

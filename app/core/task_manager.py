@@ -88,7 +88,7 @@ class TaskItem:
             item.error_message = "任务异常中断 (程序关闭或崩溃)"
             
         item.current_phase = data.get("current_phase", "")
-        item.progress_percent = data.get("progress_percent", 0.0)
+        item.progress_percent = float(data.get("progress_percent", 0.0) or 0.0)
         item.processed_count = data.get("processed_count", 0)
         item.total_count = data.get("total_count", 0)
         item.processed_bytes = data.get("processed_bytes", 0)
@@ -99,6 +99,18 @@ class TaskItem:
         item.end_time = data.get("end_time")
         item.error_message = data.get("error_message")
         item.logs = data.get("logs", [])
+
+        # 自愈历史记录：已完成任务进度强制收敛至 100%，杜绝「已完成但显示 0%/99%」错位
+        if item.status == TaskStatus.COMPLETED:
+            item.progress_percent = 100.0
+            item.eta_seconds = 0
+            if not item.current_phase or item.current_phase in ("准备就绪", "排队中"):
+                item.current_phase = "已完成"
+        elif item.status in (TaskStatus.FAILED, TaskStatus.CANCELED):
+            item.eta_seconds = 0
+            item.current_speed = "0 B/s"
+            if not item.current_phase or item.current_phase == "准备就绪":
+                item.current_phase = "执行失败" if item.status == TaskStatus.FAILED else "已取消"
         return item
 
 class TaskManager(QObject):
@@ -173,11 +185,16 @@ class TaskManager(QObject):
             item = self._tasks.get(task_id)
             if not item: return
             if phase is not None: item.current_phase = phase
-            if progress_pct is not None: item.progress_percent = max(0.0, min(100.0, progress_pct))
             if processed_count is not None: item.processed_count = processed_count
             if total_count is not None: item.total_count = total_count
             if processed_bytes is not None: item.processed_bytes = processed_bytes
             if total_bytes is not None: item.total_bytes = total_bytes
+            if progress_pct is not None:
+                item.progress_percent = max(0.0, min(100.0, float(progress_pct)))
+            elif item.total_bytes > 0 and item.processed_bytes > 0:
+                item.progress_percent = max(0.0, min(99.0, (item.processed_bytes / float(item.total_bytes)) * 100.0))
+            elif item.total_count > 0 and item.processed_count > 0:
+                item.progress_percent = max(0.0, min(99.0, (item.processed_count / float(item.total_count)) * 100.0))
             if speed is not None: item.current_speed = speed
             if eta is not None: item.eta_seconds = eta
             
@@ -200,6 +217,16 @@ class TaskManager(QObject):
                 return
             item.status = status
             if error_msg: item.error_message = error_msg
+            if status == TaskStatus.COMPLETED:
+                item.progress_percent = 100.0
+                item.eta_seconds = 0
+                if not item.current_phase or item.current_phase in ("准备就绪", "排队中") or "正在" in item.current_phase:
+                    item.current_phase = "已完成"
+            elif status in (TaskStatus.FAILED, TaskStatus.CANCELED):
+                item.eta_seconds = 0
+                item.current_speed = "0 B/s"
+                if not item.current_phase or item.current_phase in ("准备就绪", "排队中"):
+                    item.current_phase = "执行失败" if status == TaskStatus.FAILED else "已取消"
             if status in (TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.CANCELED):
                 item.end_time = time.time()
                 item.worker = None

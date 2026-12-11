@@ -97,13 +97,13 @@ class MergeExecuteStep(QWidget):
 
         # 执行进度卡片 (执行时显示)
         self.exec_card = QFrame()
-        self.exec_card.setStyleSheet("QFrame { background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 14px; }")
+        self.exec_card.setStyleSheet("QFrame { background-color: #FFFFFF; border: 1px solid #EAEAEF; border-radius: 14px; padding: 14px; }")
         self.exec_card.setVisible(False)
         e_layout = QVBoxLayout(self.exec_card)
         e_layout.setSpacing(10)
 
         self.lbl_exec_status = QLabel("正在执行跨盘原子转移与校验...")
-        self.lbl_exec_status.setStyleSheet("font-size: 13px; font-weight: bold; color: #2563eb;")
+        self.lbl_exec_status.setStyleSheet("font-size: 13px; font-weight: 700; color: #D96B16;")
         self.prog_bar = QProgressBar()
         self.prog_bar.setRange(0, 100)
         self.prog_bar.setValue(0)
@@ -152,13 +152,13 @@ class MergeExecuteStep(QWidget):
         self.bottom_bar = QHBoxLayout()
         self.btn_back = QPushButton("⬅️ 返回审核修改")
         self.btn_back.setFixedHeight(36)
-        self.btn_back.setStyleSheet("border: 1px solid #cbd5e1; border-radius: 6px; padding: 0 14px;")
+        self.btn_back.setStyleSheet("background-color: #F4F4F6; color: #27272A; border: 1px solid #E4E4E8; border-radius: 8px; padding: 0 14px;")
         self.btn_back.clicked.connect(self.back_to_review.emit)
 
         self.btn_start_merge = QPushButton("🚀 立即执行跨盘原子融合")
         self.btn_start_merge.setFixedHeight(36)
         self.btn_start_merge.setStyleSheet(
-            "background-color: #16a34a; color: white; font-weight: bold; border-radius: 6px; padding: 0 24px; font-size: 13px;"
+            "background-color: #F08328; color: #FFFFFF; border: none; font-weight: 700; border-radius: 9px; padding: 0 24px; font-size: 13.5px;"
         )
         self.btn_start_merge.clicked.connect(self._start_execution)
 

@@ -65,16 +65,16 @@ class CliScriptPage(QWidget):
         # 头部
         top_box = QVBoxLayout()
         lbl_title = QLabel("💻 命令行与脚本中心 (CLI & Automation Scripts)")
-        lbl_title.setStyleSheet("font-size: 16px; font-weight: bold; color: #38BDF8;")
+        lbl_title.setStyleSheet("font-size: 16px; font-weight: bold; color: #D96B16;")
         lbl_desc = QLabel("借鉴优秀自动化整理架构，支持在终端通过 CLI、PowerShell 与计划任务实现无头静默治理与安全预检")
-        lbl_desc.setStyleSheet("color: #94A3B8; font-size: 12px;")
+        lbl_desc.setStyleSheet("color: #71717A; font-size: 12px;")
         top_box.addWidget(lbl_title)
         top_box.addWidget(lbl_desc)
         main_layout.addLayout(top_box)
 
         # 参数配置联动生成器
         cfg_group = QGroupBox("⚙️ 命令参数构建器")
-        cfg_group.setStyleSheet("QGroupBox { font-weight: bold; color: #38BDF8; }")
+        cfg_group.setStyleSheet("QGroupBox { font-weight: bold; color: #D96B16; }")
         cfg_layout = QVBoxLayout(cfg_group)
 
         row1 = QHBoxLayout()
@@ -108,7 +108,7 @@ class CliScriptPage(QWidget):
 
         self.chk_dryrun = QCheckBox("--dry-run 模拟模式 (只预检不移动)")
         self.chk_dryrun.setChecked(True)
-        self.chk_dryrun.setStyleSheet("color: #10B981; font-weight: bold;")
+        self.chk_dryrun.setStyleSheet("color: #1E9E5A; font-weight: bold;")
         self.chk_dryrun.stateChanged.connect(self._update_command_preview)
         row2.addWidget(self.chk_dryrun)
         cfg_layout.addLayout(row2)
@@ -117,23 +117,23 @@ class CliScriptPage(QWidget):
 
         # 命令展示与操作栏
         cmd_group = QGroupBox("📋 生成的 CLI 命令")
-        cmd_group.setStyleSheet("QGroupBox { font-weight: bold; color: #38BDF8; }")
+        cmd_group.setStyleSheet("QGroupBox { font-weight: bold; color: #D96B16; }")
         cmd_layout = QVBoxLayout(cmd_group)
 
         self.cmd_preview = QTextEdit()
         self.cmd_preview.setReadOnly(True)
         self.cmd_preview.setMaximumHeight(70)
-        self.cmd_preview.setStyleSheet("background: #0F172A; color: #38BDF8; font-family: monospace; font-size: 13px; font-weight: bold; padding: 6px;")
+        self.cmd_preview.setStyleSheet("background: #FAFAFC; color: #D96B16; font-family: monospace; font-size: 13px; font-weight: bold; padding: 6px;")
         cmd_layout.addWidget(self.cmd_preview)
 
         btn_row = QHBoxLayout()
         btn_copy = QPushButton("📋 复制 CLI 命令")
-        btn_copy.setStyleSheet("background: #0284C7; color: white; font-weight: bold; padding: 6px 14px; border-radius: 4px;")
+        btn_copy.setStyleSheet("background: #F08328; color: white; font-weight: bold; padding: 6px 14px; border-radius: 4px;")
         btn_copy.clicked.connect(self._copy_command)
         btn_row.addWidget(btn_copy)
 
         btn_export_ps1 = QPushButton("💾 导出 PowerShell 自动化脚本 (.ps1)")
-        btn_export_ps1.setStyleSheet("background: #3B82F6; color: white; padding: 6px 14px; border-radius: 4px;")
+        btn_export_ps1.setStyleSheet("background: #F08328; color: white; padding: 6px 14px; border-radius: 4px;")
         btn_export_ps1.clicked.connect(self._export_ps1)
         btn_row.addWidget(btn_export_ps1)
 
@@ -148,11 +148,11 @@ class CliScriptPage(QWidget):
 
         # 终端模拟输出框
         term_group = QGroupBox("🖥️ 终端模拟输出")
-        term_group.setStyleSheet("QGroupBox { font-weight: bold; color: #38BDF8; }")
+        term_group.setStyleSheet("QGroupBox { font-weight: bold; color: #D96B16; }")
         term_layout = QVBoxLayout(term_group)
         self.term_output = QTextEdit()
         self.term_output.setReadOnly(True)
-        self.term_output.setStyleSheet("background: #0B0F19; color: #E2E8F0; font-family: 'Consolas', monospace; font-size: 12px; border: 1px solid #1E293B;")
+        self.term_output.setStyleSheet("background: #FAFAFC; color: #27272A; font-family: 'Consolas', monospace; font-size: 12px; border: 1px solid #EAEAEF;")
         term_layout.addWidget(self.term_output)
         main_layout.addWidget(term_group, 1)
 
