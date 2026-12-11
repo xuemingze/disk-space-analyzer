@@ -429,11 +429,17 @@ class HomeView(QWidget):
         scan_opt_layout.setContentsMargins(10, 8, 10, 8)
         scan_opt_layout.setSpacing(14)
 
+        self.chk_ai_layer_scan = QCheckBox("AI 逐层实时合集裁决")
+        self.chk_ai_layer_scan.setChecked(True)
+        self.chk_ai_layer_scan.setToolTip(
+            "扫描根目录起即由 AI 逐层判断文件夹分类及是否合集：合集立即封包反馈并剪枝，非合集继续深入下层循环研判（离线自动回退本地高速规则）。"
+        )
         self.chk_dup_detect = QCheckBox("分块哈希查重")
         self.chk_dup_detect.setChecked(True)
         self.chk_skip_system = QCheckBox("保护系统核心目录")
         self.chk_skip_system.setChecked(True)
 
+        scan_opt_layout.addWidget(self.chk_ai_layer_scan)
         scan_opt_layout.addWidget(self.chk_dup_detect)
         scan_opt_layout.addWidget(self.chk_skip_system)
         scan_opt_layout.addStretch()
@@ -532,7 +538,7 @@ class HomeView(QWidget):
 
         self.global_detail_table = FileDataGridWidget(is_selectable=True)
         self.global_detail_table.selection_changed_signal.connect(self.on_redundant_selection_changed)
-        self.global_detail_table.migrate_requested_signal.connect(self.open_migration_dialog_for_paths)
+        self.global_detail_table.migrate_requested_signal.connect(self.execute_archive_paths_async)
         self.global_detail_table.promote_collective_requested.connect(self.on_promote_collective_requested)
         self.global_detail_table.path_edited_signal.connect(self.on_asset_path_edited)
         self.global_detail_table.category_changed_signal.connect(self.on_asset_category_changed)
@@ -540,7 +546,7 @@ class HomeView(QWidget):
 
         self.duplicate_table = FileDataGridWidget(is_selectable=True)
         self.duplicate_table.selection_changed_signal.connect(self.on_redundant_selection_changed)
-        self.duplicate_table.migrate_requested_signal.connect(self.open_migration_dialog_for_paths)
+        self.duplicate_table.migrate_requested_signal.connect(self.execute_archive_paths_async)
         self.duplicate_table.promote_collective_requested.connect(self.on_promote_collective_requested)
         self.duplicate_table.path_edited_signal.connect(self.on_asset_path_edited)
         self.duplicate_table.category_changed_signal.connect(self.on_asset_category_changed)
@@ -548,7 +554,7 @@ class HomeView(QWidget):
 
         self.releasable_table = FileDataGridWidget(is_selectable=True)
         self.releasable_table.selection_changed_signal.connect(self.on_redundant_selection_changed)
-        self.releasable_table.migrate_requested_signal.connect(self.open_migration_dialog_for_paths)
+        self.releasable_table.migrate_requested_signal.connect(self.execute_archive_paths_async)
         self.releasable_table.promote_collective_requested.connect(self.on_promote_collective_requested)
         self.releasable_table.path_edited_signal.connect(self.on_asset_path_edited)
         self.releasable_table.category_changed_signal.connect(self.on_asset_category_changed)
@@ -556,7 +562,7 @@ class HomeView(QWidget):
 
         self.top100_table = FileDataGridWidget(is_selectable=True)
         self.top100_table.selection_changed_signal.connect(self.on_redundant_selection_changed)
-        self.top100_table.migrate_requested_signal.connect(self.open_migration_dialog_for_paths)
+        self.top100_table.migrate_requested_signal.connect(self.execute_archive_paths_async)
         self.top100_table.promote_collective_requested.connect(self.on_promote_collective_requested)
         self.top100_table.path_edited_signal.connect(self.on_asset_path_edited)
         self.top100_table.category_changed_signal.connect(self.on_asset_category_changed)
@@ -698,15 +704,10 @@ class HomeView(QWidget):
         self.btn_ai_auto.clicked.connect(self.trigger_ai_auto_process)
         bottom_layout.addWidget(self.btn_ai_auto)
 
-        self.btn_migrate = QPushButton("智能迁移")
-        self.btn_migrate.setProperty("class", "SecondaryButton")
-        self.btn_migrate.setStyleSheet("padding: 6px 12px;")
-        self.btn_migrate.clicked.connect(self.execute_migration_selected)
-        bottom_layout.addWidget(self.btn_migrate)
-
         self.btn_archive = QPushButton("一键归档")
         self.btn_archive.setProperty("class", "SuccessButton")
         self.btn_archive.setStyleSheet("padding: 6px 12px;")
+        self.btn_archive.setToolTip("将所选文件/合集按 AI 规划目录安全迁移归档（支持后台并发与快照回滚）")
         self.btn_archive.clicked.connect(self.execute_archive_selected_async)
         bottom_layout.addWidget(self.btn_archive)
 
@@ -1136,7 +1137,8 @@ class HomeView(QWidget):
             hash_algorithm=hash_algo,
             skip_system_protected=self.chk_skip_system.isChecked(),
             concurrency=concurrency,
-            ignore_folders=ignore_folders
+            ignore_folders=ignore_folders,
+            enable_ai_layer_scan=self.chk_ai_layer_scan.isChecked(),
         )
         
         task_item = global_task_manager.create_task(
@@ -1146,9 +1148,12 @@ class HomeView(QWidget):
         )
         self.scan_task_id = task_item.task_id
         self.scan_worker.task_id = self.scan_task_id
+        global_task_manager.update_task_progress(self.scan_task_id, progress_pct=1.0)
 
         self.scan_worker.progress_updated.connect(self.on_scan_progress)
         self.scan_worker.phase_changed.connect(self.on_scan_phase_changed)
+        self.scan_worker.phase1_progress_pct.connect(self.on_phase1_progress_pct)
+        self.scan_worker.log_emitted.connect(self.on_scan_log_emitted)
         self.scan_worker.phase1_completed.connect(self.on_phase1_completed)
         self.scan_worker.phase2_progress.connect(self.on_phase2_progress)
         self.scan_worker.phase2_completed.connect(self.on_phase2_completed)
@@ -1196,6 +1201,16 @@ class HomeView(QWidget):
         self.phase_label.setText(phase_name)
         if self.scan_task_id:
             global_task_manager.update_task_progress(self.scan_task_id, phase=phase_name)
+
+    def on_phase1_progress_pct(self, pct: float):
+        clamped = max(0.0, min(100.0, float(pct)))
+        self.progress_bar.setValue(int(round(clamped)))
+        if self.scan_task_id:
+            global_task_manager.update_task_progress(self.scan_task_id, progress_pct=clamped)
+
+    def on_scan_log_emitted(self, msg: str, level: str = "info"):
+        if self.scan_task_id:
+            global_task_manager.append_log(self.scan_task_id, msg, level)
 
     def on_phase1_completed(self, p1_result: dict):
         self.phase_label.setText(f"✅ 阶段一完成 (耗时 {p1_result['elapsed_seconds']}s) - 正在进入阶段二哈希比对...")
@@ -1731,6 +1746,11 @@ class HomeView(QWidget):
             scan_copy["redundant_files"] = AIService.filter_high_value_assets_for_ai(raw_redundant, max_items=25)
         self.ai_worker = AIWorker("report", scan_copy)
         self.ai_task_id = global_task_manager.create_task("生成深度分析报告", TaskType.AI_ANALYSIS, self.ai_worker).task_id
+        global_task_manager.append_log(
+            self.ai_task_id,
+            f"开始调用大模型 ({llm_cfg.get('model', '')}) 生成全景深度分析报告，精选高价值样本 {len(scan_copy.get('redundant_files', []))} 项",
+            "info",
+        )
         self.ai_worker.report_done.connect(self.on_ai_report_done)
         self.ai_worker.failed.connect(self.on_ai_failed)
         self.ai_worker.phase_changed.connect(self.on_ai_phase_changed)
@@ -1746,6 +1766,12 @@ class HomeView(QWidget):
         self.pause_ai_report_btn.setEnabled(False)
         self.stop_ai_report_btn.setEnabled(False)
         if getattr(self, "ai_task_id", None):
+            exec_cnt = len((ai_response.structured_data or {}).get("execution_plan", []))
+            global_task_manager.append_log(
+                self.ai_task_id,
+                f"AI 深度分析报告生成成功 (报告ID: {ai_response.report_id} | 模型: {ai_response.model} | 执行清单: {exec_cnt} 项)",
+                "success",
+            )
             global_task_manager.set_task_status(self.ai_task_id, TaskStatus.COMPLETED)
             self.ai_task_id = None
         # 添加任务关联信息
@@ -1881,13 +1907,21 @@ class HomeView(QWidget):
             p = p.parent()
 
     def execute_archive_selected_async(self):
-        """一键快速归档 (完全在后台 Worker 中执行，杜绝主线程卡死)"""
+        """一键快速归档当前勾选资产 (完全在后台 Worker 中执行，杜绝主线程卡死)"""
         table = self.get_active_table()
         checked_paths = table.get_checked_paths()
         if not checked_paths:
             QMessageBox.warning(self, "提示", "您尚未勾选任何需要归档的文件！")
             return
+        self.execute_archive_paths_async(checked_paths)
 
+    def execute_archive_paths_async(self, target_paths: List[str]):
+        """一键快速归档指定路径列表（底部按钮与表格右键菜单统一入口）"""
+        if not target_paths:
+            QMessageBox.warning(self, "提示", "您尚未选择任何需要归档的文件！")
+            return
+
+        table = self.get_active_table()
         archive_dir = self.archive_input.text().strip()
         if not archive_dir:
             QMessageBox.warning(self, "提示", "请先在上方设置归档目标目录！")
@@ -1895,8 +1929,8 @@ class HomeView(QWidget):
 
         reply = QMessageBox.question(
             self, "确认后台归档",
-            f"即将把 {len(checked_paths)} 个勾选资产单元移入后台归档队列至:\n{archive_dir}\n\n"
-            "归档将在后台多线程执行，界面将保持流畅无卡顿。是否立即启动？",
+            f"即将把 {len(target_paths)} 个资产单元移入后台归档队列至:\n{archive_dir}\n\n"
+            "归档将在后台多线程执行（保留目录结构并自动生成可回滚快照），是否立即启动？",
             QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes
         )
         if reply != QMessageBox.Yes:
@@ -1905,7 +1939,7 @@ class HomeView(QWidget):
         # 从当前活动表格中获取勾选项的完整元数据（包含 AI 赋权的 category 与 target_subpath）
         model_data_map = {item.get("path"): item for item in table.source_model._data if item.get("path")}
         file_items = []
-        for p in checked_paths:
+        for p in target_paths:
             m_item = model_data_map.get(p, {})
             cat = m_item.get("category")
             sub = m_item.get("target_subpath")
@@ -1931,6 +1965,11 @@ class HomeView(QWidget):
             worker=self.archive_worker
         )
         self.archive_task_id = task_item.task_id
+        global_task_manager.append_log(
+            self.archive_task_id,
+            f"开始批量归档 {len(file_items)} 项资产至目标根目录: {archive_dir}",
+            "info",
+        )
 
         self.btn_archive.setEnabled(False)
         self.phase_label.setText("📦 正在后台流式归档文件...")
@@ -1960,6 +1999,11 @@ class HomeView(QWidget):
         self.speed_label.setText("")
         self.phase_label.setText("✅ 归档任务已完成")
         if getattr(self, "archive_task_id", None):
+            global_task_manager.append_log(
+                self.archive_task_id,
+                f"归档结束：成功 {summary.get('success_count', 0)} 项，失败 {summary.get('failed_count', 0)} 项，跳过 {summary.get('skipped_count', 0)} 项，累计 {format_size(summary.get('archived_bytes', 0))}",
+                "success" if all_success else "warn",
+            )
             global_task_manager.set_task_status(
                 self.archive_task_id,
                 TaskStatus.COMPLETED if all_success else TaskStatus.FAILED,

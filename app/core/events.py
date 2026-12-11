@@ -11,6 +11,9 @@ class _EventBus(QObject):
     # 报告失效或重新生成时触发
     report_updated = Signal(str, str) # report_id, scan_task_id
 
+    # 扫描发现新合集自动下沉至应用拓扑时触发 (added_count, total_count)
+    app_topology_updated = Signal(int, int)
+
     # 专门用于处理跨线程执行主线程函数的辅助信号
     _execute_in_main_thread = Signal(object, tuple, dict)
 
@@ -25,6 +28,10 @@ class _EventBus(QObject):
 
     def publish_report_updated(self, report_id: str, scan_task_id: str):
         self.report_updated.emit(report_id, scan_task_id)
+
+    def publish_app_topology_updated(self, added_count: int, total_count: int):
+        """线程安全地通知应用管理拓扑看板实时刷新"""
+        self.run_in_main(self.app_topology_updated.emit, int(added_count), int(total_count))
         
     def run_in_main(self, func: Callable, *args, **kwargs):
         """确保在 Qt 主线程执行函数，避免跨线程直接操作 UI 导致崩溃"""

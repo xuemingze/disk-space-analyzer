@@ -77,7 +77,7 @@ class FastMetadataDiscoveryStep(ScanPipelineStep):
         def _on_ignore(p):
             ctx.skipped_ignored_count += 1
 
-        raw_units = UnifiedScanner.scan_directory(
+        raw_units = UnifiedScanner.scan_directory_ai_bfs(
             root_paths=ctx.target_paths,
             prune_collectives=ctx.prune_collectives,
             skip_system_protected=ctx.skip_system_protected,

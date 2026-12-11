@@ -75,7 +75,7 @@ class MainWindow(QMainWindow):
         title_label = QLabel("空间全景")
         title_label.setObjectName("AppTitleLabel")
 
-        subtitle_label = QLabel("v2.0.4 · 智能空间治理")
+        subtitle_label = QLabel("v2.0.5 · 智能空间治理")
         subtitle_label.setObjectName("AppSubtitleLabel")
 
         brand_text_col.addWidget(title_label)

@@ -234,6 +234,234 @@ class AIService:
         return fallback_result
 
     # =========================================================================
+    # BFS 逐层目录合集实时裁决微契约 (边扫边判：根目录→AI判合集/分类→非合集继续下钻)
+    # =========================================================================
+
+    @classmethod
+    def judge_directory_collectives_batch(
+        cls,
+        dir_profiles: List[Dict[str, Any]],
+        base_url: str = "",
+        api_key: str = "",
+        model: str = "",
+        batch_size: int = 20,
+        max_concurrency: int = 5,
+        timeout: Tuple[float, float] = (8.0, 35.0),
+        progress_callback: Optional[Callable[[str], None]] = None,
+        cancel_check: Optional[Callable[[], bool]] = None,
+    ) -> Tuple[Dict[str, Dict[str, Any]], Dict[str, int]]:
+        """
+        对当前 BFS 层级的一批候选目录进行并发 AI 合集裁决与分类：
+        - Tier-1 语义缓存预命中 (<1ms, 0 Token)
+        - Tier-2 紧凑 JSON + Keep-Alive 连接池 + 多路并发批次裁决
+        返回: (decisions_by_dir_id, stats_dict)
+        """
+        stats = {"total": len(dir_profiles), "cache_hits": 0, "llm_judged": 0, "failed_batches": 0}
+        if not dir_profiles:
+            return {}, stats
+
+        if not (base_url and api_key and model):
+            from app.config import app_config
+            llm_cfg = app_config.get("llm", default={}) or {}
+            base_url = base_url or str(llm_cfg.get("base_url") or "")
+            api_key = api_key or str(llm_cfg.get("api_key") or "")
+            model = model or str(llm_cfg.get("model") or "")
+
+        if not (base_url.strip() and api_key.strip() and model.strip()):
+            return {}, stats
+
+        session = cls.get_session()
+        cache_enabled = (
+            not _is_mocked_callable(session.post)
+            and not _is_mocked_callable(requests.post)
+        )
+
+        decisions: Dict[str, Dict[str, Any]] = {}
+        pending_profiles: List[Dict[str, Any]] = []
+
+        def _profile_cache_key(prof: Dict[str, Any]) -> str:
+            fc = int(prof.get("file_count", 0))
+            sc = int(prof.get("subdir_count", 0))
+            fc_bucket = 0 if fc == 0 else (1 if fc <= 5 else (2 if fc <= 30 else 3))
+            sc_bucket = 0 if sc == 0 else (1 if sc <= 5 else 2)
+            return ai_audit_cache.build_key(
+                "dir_collective_judge",
+                model,
+                {
+                    "name": str(prof.get("name") or "").lower(),
+                    "parent": str(prof.get("parent") or "").lower(),
+                    "fcb": fc_bucket,
+                    "scb": sc_bucket,
+                    "sf": sorted(str(x).lower() for x in (prof.get("sample_files") or [])[:6]),
+                    "sd": sorted(str(x).lower() for x in (prof.get("sample_subdirs") or [])[:6]),
+                    "ext": sorted(str(x).lower() for x in (prof.get("ext_top") or [])[:4]),
+                },
+            )
+
+        for prof in dir_profiles:
+            did = prof["dir_id"]
+            if cache_enabled:
+                ckey = _profile_cache_key(prof)
+                cached = ai_audit_cache.get(ckey)
+                if cached and isinstance(cached, dict) and "is_collective" in cached:
+                    item_copy = dict(cached)
+                    item_copy["dir_id"] = did
+                    item_copy["_from_cache"] = True
+                    decisions[did] = item_copy
+                    stats["cache_hits"] += 1
+                    continue
+            pending_profiles.append(prof)
+
+        if not pending_profiles:
+            return decisions, stats
+
+        endpoint = cls._normalize_base_url(base_url)
+        headers = {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {api_key.strip()}",
+        }
+
+        # 固定前缀 Prompt（利于服务端 KV-Cache 前缀命中，降低首字延迟）
+        system_prompt = (
+            "你是资深桌面磁盘空间治理与目录拓扑判别专家。\n"
+            "给定当前层级的一组目录浅层特征，请逐一判断每个目录是否属于「不可拆分的原子合集 (is_collective=true)」，"
+            "并给出精准高阶分类。\n"
+            "判别铁律：\n"
+            "1. is_collective=true（合集，立即整包封印、不再展开内部）："
+            "独立软件/绿色便携工具、单个游戏本体、单个代码/科研/设计项目、单个角色/Live2D/AI模型包、"
+            "单个业务账套/发票/专题资料包、单个历史快照备份、或应用/工具链缓存目录。\n"
+            "2. is_collective=false（非合集，需要继续下钻扫描内部子目录）："
+            "泛式分类大抽屉（如 项目、软件、游戏、设计、视频、备份、资料、Tools、Apps、MovedApps 等）、"
+            "下载/安装包汇总池、多项目/多软件父目录、纯年份/季度分组目录（如 2025/2026）、"
+            "通用杂项/暂存目录（新建文件夹、待整理、temp、misc）。\n"
+            "3. category 必须从以下标准分类中择一："
+            "「代码项目与依赖 (Dev & Code)」「软件安装与程序 (Apps & Installers)」"
+            "「图像设计与模型 (Design & Models)」「文档报表与账套 (Docs & Business)」"
+            "「音视频与多媒体 (Media & Videos)」「归档包与系统镜像 (Archives & Images)」"
+            "「游戏娱乐与资产 (Games & Entertainment)」「系统运行与临时缓存 (System & Temp)」"
+            "「其他与通用文件 (Misc & General)」。\n"
+            "严格只输出 JSON 对象，格式：\n"
+            '{"decisions":[{"dir_id":"d_0","is_collective":true,"collective_type":"独立软件集体|开发工程集体|游戏资产集体|设计模型集体|业务账套集体|历史快照集体|缓存集体|分类容器","category":"标准分类","recommended_subpath":"1~2级归档子路径","reason":"20字内简明依据","confidence":0.92}]}'
+        )
+
+        batches = [
+            pending_profiles[i:i + max(1, batch_size)]
+            for i in range(0, len(pending_profiles), max(1, batch_size))
+        ]
+        lock = threading.Lock()
+        done_batches = 0
+
+        def _judge_batch(batch: List[Dict[str, Any]], b_idx: int) -> None:
+            nonlocal done_batches
+            if cancel_check and not cancel_check():
+                return
+
+            compact_items = [
+                {
+                    "dir_id": p["dir_id"],
+                    "name": p["name"],
+                    "parent": p.get("parent", ""),
+                    "depth": p.get("depth", 1),
+                    "files": p.get("file_count", 0),
+                    "subdirs": p.get("subdir_count", 0),
+                    "sample_files": (p.get("sample_files") or [])[:6],
+                    "sample_subdirs": (p.get("sample_subdirs") or [])[:6],
+                    "exts": (p.get("ext_top") or [])[:4],
+                }
+                for p in batch
+            ]
+            compact_json = json.dumps(compact_items, ensure_ascii=False, separators=(",", ":"))
+
+            payload: Dict[str, Any] = {
+                "model": model.strip(),
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": f"待裁决目录列表({len(batch)}项):\n{compact_json}"},
+                ],
+                "temperature": 0.1,
+                "max_tokens": min(2400, 140 * len(batch) + 200),
+                "extra_body": {"thinking": {"type": "disabled"}},
+            }
+            if not ("gpt" in model.lower() and "deepseek" not in model.lower()):
+                payload["thinking"] = {"type": "disabled"}
+            if "gpt" in model.lower() or "deepseek" in model.lower():
+                payload["response_format"] = {"type": "json_object"}
+
+            def _validator(resp_json):
+                ai_resp = cls._parse_ai_response(resp_json)
+                if ai_resp.parse_status != "SUCCESS":
+                    return False, ai_resp.error_message, None
+                clean_str = cls._clean_json_response(ai_resp.final_text)
+                if not clean_str:
+                    return False, "未找到 JSON 内容", None
+                try:
+                    parsed = json.loads(clean_str, strict=False)
+                    decs = parsed.get("decisions") if isinstance(parsed, dict) else None
+                    if not isinstance(decs, list):
+                        return False, "缺少 decisions 数组", None
+                    return True, "", decs
+                except Exception as ex:
+                    return False, f"JSON解析失败: {ex}", None
+
+            ok, res = cls._execute_with_retry(
+                "post",
+                endpoint,
+                {"headers": headers, "json": payload, "timeout": timeout},
+                max_retries=1,
+                task_desc=f"AI逐层合集裁决[批{b_idx}]",
+                validator=_validator,
+            )
+
+            prof_by_id = {p["dir_id"]: p for p in batch}
+            if ok:
+                decs = res.get("parsed_data") or []
+                with lock:
+                    for d in decs:
+                        if not isinstance(d, dict):
+                            continue
+                        did = str(d.get("dir_id") or "")
+                        if did not in prof_by_id:
+                            continue
+                        norm_dec = {
+                            "dir_id": did,
+                            "is_collective": bool(d.get("is_collective", False)),
+                            "collective_type": str(d.get("collective_type") or "实体集体"),
+                            "category": str(d.get("category") or "其他与通用文件 (Misc & General)"),
+                            "recommended_subpath": str(d.get("recommended_subpath") or ""),
+                            "reason": str(d.get("reason") or "AI 逐层语义判别"),
+                            "confidence": float(d.get("confidence", 0.8) or 0.8),
+                            "_from_cache": False,
+                        }
+                        decisions[did] = norm_dec
+                        stats["llm_judged"] += 1
+                        if cache_enabled and norm_dec["confidence"] >= 0.70:
+                            ai_audit_cache.put(
+                                _profile_cache_key(prof_by_id[did]),
+                                norm_dec,
+                                task_type="dir_collective_judge",
+                                ttl_seconds=7 * 24 * 3600,
+                            )
+            else:
+                with lock:
+                    stats["failed_batches"] += 1
+
+            with lock:
+                done_batches += 1
+                if progress_callback:
+                    progress_callback(f"AI 逐层裁决进度: {done_batches}/{len(batches)} 批")
+
+        workers = min(max(1, min(max_concurrency, 8)), len(batches))
+        with ThreadPoolExecutor(max_workers=workers) as executor:
+            futs = [executor.submit(_judge_batch, b, idx + 1) for idx, b in enumerate(batches)]
+            for f in as_completed(futs):
+                try:
+                    f.result()
+                except Exception as ex:
+                    app_logger.warning("AI 逐层合集裁决并发批次异常: %s", ex)
+
+        return decisions, stats
+
+    # =========================================================================
     # R1~R3: 2~3 级分类树捕捉、AI 编排审核与极速自沉淀微契约 (< 1s 保障)
     # =========================================================================
 

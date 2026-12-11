@@ -262,14 +262,34 @@ class OrganizerView(QWidget):
 
         self.save_prefs()
         self.btn_run.setEnabled(False)
-        self.lbl_status.setText("🔍 阶段 1: 正在递归扫描目录结构...")
+        self.lbl_status.setText("🔍 阶段 1: 正在启动 BFS 逐层 AI 协同扫描与合集实时裁决...")
 
-        # 1. Start Directory Scan (启用防御式剪枝，遇到软件/工程集体立即封包并停止深入扫描碎文件)
-        self.scan_task = DirectoryScanTask([src], True, False, [], prune_collectives=True)
-        self.scan_task_id = global_task_manager.create_task("目录层级扫描", TaskType.SCAN, self.scan_task).task_id
-        
-        # We need to map signals from QRunnable, but DirectoryScanTask is QRunnable, it communicates via EventBus or we wrap it in a QObject.
-        # Actually in scanner.py, BaseScanTask inherits QObject and QRunnable! So it has signals.
+        # 1. Start Directory Scan (全站统一调用 BFS 逐层 AI 协同合集裁决引擎)
+        self.scan_task = DirectoryScanTask(
+            [src], True, False, [],
+            prune_collectives=True,
+            enable_ai_layer_scan=True,
+        )
+        self.scan_task_id = global_task_manager.create_task("目录层级扫描 (AI逐层裁决)", TaskType.SCAN, self.scan_task).task_id
+
+        def _on_org_phase(phase_txt: str):
+            self.lbl_status.setText(f"🔍 {phase_txt}")
+            if getattr(self, "scan_task_id", None):
+                global_task_manager.update_task_progress(self.scan_task_id, phase=phase_txt)
+
+        def _on_org_pct(pct: float):
+            if getattr(self, "scan_task_id", None):
+                # 整理页阶段一扫描映射至 0% -> 100% 任务进度
+                mapped = min(99.0, float(pct) * 2.2)
+                global_task_manager.update_task_progress(self.scan_task_id, progress_pct=mapped)
+
+        def _on_org_log(msg: str, level: str):
+            if getattr(self, "scan_task_id", None):
+                global_task_manager.append_log(self.scan_task_id, msg, level)
+
+        self.scan_task.phase_changed.connect(_on_org_phase)
+        self.scan_task.phase1_progress_pct.connect(_on_org_pct)
+        self.scan_task.log_emitted.connect(_on_org_log)
         self.scan_task.finished_ok.connect(self.on_scan_completed)
         self.scan_task.error.connect(self.on_scan_error)
         

@@ -800,7 +800,7 @@ class FileDataGridWidget(QWidget):
             menu.addAction(action_ai)
             menu.addAction(action_promote)
 
-        action_migrate = QAction(f"📦 智能迁移所选项 ({len(target_items)} 项)", self) if is_multi else QAction("📦 智能迁移此项", self)
+        action_migrate = QAction(f"📦 一键归档所选项 ({len(target_items)} 项)", self) if is_multi else QAction("📦 一键归档此项", self)
         action_migrate.triggered.connect(lambda: self.migrate_requested_signal.emit(target_paths))
         
         action_copy_path = QAction(f"📋 复制所选绝对路径 ({len(target_items)} 项)", self) if is_multi else QAction("📋 复制绝对路径", self)

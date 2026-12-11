@@ -14,21 +14,33 @@ from app.utils.file_helper import format_size
 
 
 class TaskLogDialog(QDialog):
-    """任务运行日志详情窗口"""
+    """任务运行日志详情窗口（支持实时流式追加与历史任务摘要兜底）"""
     def __init__(self, task_item: TaskItem, parent=None):
         super().__init__(parent)
         self.task_item = task_item
         self.setWindowTitle(f"任务运行日志 - {task_item.name} ({task_item.task_id})")
-        self.resize(680, 460)
+        self.resize(740, 480)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 14, 16, 14)
+        layout.setSpacing(10)
+
+        # 顶部任务状态摘要条
+        meta_lbl = QLabel(
+            f"任务: {task_item.name}  |  类型: {task_item.task_type.value}  |  "
+            f"状态: {task_item.status.value}  |  进度: {int(round(task_item.progress_percent))}%"
+        )
+        meta_lbl.setStyleSheet(
+            "background-color: #FFF3E6; color: #9A3412; border: 1px solid #FCD8B6; "
+            "border-radius: 8px; padding: 8px 12px; font-size: 12px; font-weight: 600;"
+        )
+        layout.addWidget(meta_lbl)
 
         self.log_text = QTextEdit()
         self.log_text.setReadOnly(True)
         self.log_text.setStyleSheet(
             "background-color: #FAFAFC; color: #27272A; border: 1px solid #EAEAEF; "
-            "border-radius: 8px; font-family: Consolas, monospace; font-size: 11.5px;"
+            "border-radius: 8px; font-family: Consolas, 'Microsoft YaHei UI', monospace; font-size: 12px; padding: 8px;"
         )
         layout.addWidget(self.log_text, 1)
 
@@ -38,19 +50,61 @@ class TaskLogDialog(QDialog):
         layout.addWidget(btn_close, 0, Qt.AlignRight)
 
         self.refresh_logs()
+        global_task_manager.task_log_appended.connect(self._on_live_log_appended)
+
+    def _format_log_html(self, ts: str, message: str, level: str) -> str:
+        import html as _html
+        color = (
+            "#15803D" if level == "success"
+            else ("#D97706" if level == "warn"
+                  else ("#DC2626" if level == "error" else "#3F3F46"))
+        )
+        safe_msg = _html.escape(str(message))
+        return f'<span style="color: #8E8E96;">[{_html.escape(ts)}]</span> <span style="color: {color};">{safe_msg}</span>'
+
+    def _on_live_log_appended(self, task_id: str, message: str, level: str):
+        if task_id != self.task_item.task_id:
+            return
+        ts = time.strftime("%H:%M:%S")
+        self.log_text.append(self._format_log_html(ts, message, level))
+        sb = self.log_text.verticalScrollBar()
+        sb.setValue(sb.maximum())
 
     def refresh_logs(self):
         self.log_text.clear()
-        for log in self.task_item.logs:
-            color = (
-                "#15803D" if log["level"] == "success"
-                else ("#D97706" if log["level"] == "warn"
-                      else ("#DC2626" if log["level"] == "error" else "#3F3F46"))
+        logs = list(self.task_item.logs or [])
+        if not logs:
+            start_s = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(self.task_item.start_time))
+            end_s = (
+                time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(self.task_item.end_time))
+                if self.task_item.end_time else "进行中"
             )
+            lines = [
+                f"任务 ID: {self.task_item.task_id}",
+                f"开始时间: {start_s}  |  结束时间: {end_s}",
+                f"当前阶段: {self.task_item.current_phase or '已完成'}",
+                f"已处理项: {self.task_item.processed_count:,}  |  容量: {format_size(int(self.task_item.processed_bytes or 0))}",
+            ]
+            if self.task_item.error_message:
+                lines.append(f"错误信息: {self.task_item.error_message}")
+            lines.append("提示: 该历史任务产生于实时日志流升级之前，后续新任务的逐条扫描与 AI 裁决日志将在此实时展示。")
+            for ln in lines:
+                self.log_text.append(self._format_log_html("摘要", ln, "info"))
+            return
+
+        for log in logs:
             self.log_text.append(
-                f'<span style="color: #64748B;">[{log["time"]}]</span> '
-                f'<span style="color: {color};">{log["message"]}</span>'
+                self._format_log_html(log.get("time", ""), log.get("message", ""), log.get("level", "info"))
             )
+        sb = self.log_text.verticalScrollBar()
+        sb.setValue(sb.maximum())
+
+    def closeEvent(self, event):
+        try:
+            global_task_manager.task_log_appended.disconnect(self._on_live_log_appended)
+        except Exception:
+            pass
+        super().closeEvent(event)
 
 
 class TaskManagerDialog(QDialog):

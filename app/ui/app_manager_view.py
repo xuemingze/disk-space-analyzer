@@ -17,9 +17,11 @@ from PySide6.QtWidgets import (
     QFrame, QMessageBox, QFileDialog, QInputDialog
 )
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QColor
 
 from app.core.registry_detector import RegistryAppDetector, InstalledAppInfo
 from app.core.asset_promoter import AssetPromoterService
+from app.core.events import event_bus
 from app.config import app_config
 
 
@@ -33,8 +35,9 @@ class AppManagerView(QWidget):
         self._init_ui()
         self.reload_apps()
 
-        # 接入全局沉淀事件，一改俱改
+        # 接入全局沉淀事件与扫描自动下沉事件，一改俱改、实时同步
         AssetPromoterService.instance().collective_promoted.connect(self._on_collective_promoted)
+        event_bus.app_topology_updated.connect(self._on_app_topology_updated)
 
     def _init_ui(self):
         layout = QVBoxLayout(self)
@@ -47,7 +50,7 @@ class AppManagerView(QWidget):
         title = QLabel("🎯 软件与应用识别管理 (Installed Apps & Collective Rules)")
         title.setStyleSheet("font-size: 22px; font-weight: 700; color: #18181B;")
         desc = QLabel(
-            "全量汇集系统已识别的原子应用拓扑（Windows 注册表 + 系统原生内置组件 + 用户就地收拢沉淀）。\n"
+            "全量汇集系统已识别的原子应用拓扑（Windows 注册表 + 系统原生内置组件 + BFS AI 扫描自动实时下沉 + 用户就地收拢沉淀）。\n"
             "双击任意条目可直接在资源管理器中打开物理根目录；扫描引擎依据此库在源头实施防御性剪枝，杜绝碎片泄漏。"
         )
         desc.setStyleSheet("font-size: 12.5px; color: #6E6E77; line-height: 140%;")
@@ -132,11 +135,12 @@ class AppManagerView(QWidget):
         layout.addWidget(self.table_apps)
 
     def reload_apps(self, force: bool = False):
-        """重新拉取注册表、系统组件与自定义应用字典"""
+        """重新拉取注册表、系统组件、AI 扫描下沉与自定义应用字典"""
         apps_dict = RegistryAppDetector.get_installed_apps(force_reload=force)
         self.all_apps = list(apps_dict.values())
-        # 排序：自定义项与系统预置优先，其次按名称字母序
-        self.all_apps.sort(key=lambda a: (0 if a.source == "custom" else (1 if a.source == "system_builtin" else 2), a.name.lower()))
+        # 排序：自定义项与 AI 扫描下沉项优先，其次系统预置与注册表
+        order_map = {"custom": 0, "ai_scanned": 1, "system_builtin": 2, "registry": 3}
+        self.all_apps.sort(key=lambda a: (order_map.get(a.source, 9), a.name.lower()))
         self._refresh_table(self.all_apps)
 
     def _refresh_table(self, app_list: List[InstalledAppInfo]):
@@ -151,9 +155,12 @@ class AppManagerView(QWidget):
 
         reg_cnt = sum(1 for a in self.all_apps if a.source == "registry")
         sys_cnt = sum(1 for a in self.all_apps if a.source == "system_builtin")
+        ai_cnt = sum(1 for a in self.all_apps if a.source == "ai_scanned")
         cus_cnt = sum(1 for a in self.all_apps if a.source == "custom")
 
-        self.lbl_stats.setText(f"已收录 {len(self.all_apps)} 款应用 | 注册表: {reg_cnt} | 系统内置: {sys_cnt} | 自定义沉淀: {cus_cnt}")
+        self.lbl_stats.setText(
+            f"已收录 {len(self.all_apps)} 款应用 | 注册表: {reg_cnt} | 系统内置: {sys_cnt} | AI扫描下沉: {ai_cnt} | 自定义沉淀: {cus_cnt}"
+        )
 
         for row, app in enumerate(app_list):
             # 0: 序号
@@ -168,14 +175,15 @@ class AppManagerView(QWidget):
 
             # 2: 来源类别
             source_map = {
-                "registry": ("系统注册表", "#2563eb", "#eff6ff"),
-                "system_builtin": ("系统预置组件", "#7c3aed", "#f5f3ff"),
-                "custom": ("自定义沉淀", "#16a34a", "#f0fdf4")
+                "registry": ("系统注册表", "#2563EB"),
+                "system_builtin": ("系统预置组件", "#7C3AED"),
+                "ai_scanned": ("AI扫描下沉", "#D96B16"),
+                "custom": ("自定义沉淀", "#16A34A"),
             }
-            s_text, s_color, s_bg = source_map.get(app.source, ("已知应用", "#475569", "#f1f5f9"))
+            s_text, s_color = source_map.get(app.source, ("已知应用", "#475569"))
             it_src = QTableWidgetItem(s_text)
             it_src.setTextAlignment(Qt.AlignCenter)
-            it_src.setForeground(Qt.GlobalColor(Qt.darkBlue if app.source == "registry" else (Qt.darkMagenta if app.source == "system_builtin" else Qt.darkGreen)))
+            it_src.setForeground(QColor(s_color))
             self.table_apps.setItem(row, 2, it_src)
 
             # 3: 发布商 / 版本
@@ -216,14 +224,14 @@ class AppManagerView(QWidget):
             btn_ai.clicked.connect(lambda _, a=app: self._open_ai_dialog_for_app(a))
             act_layout.addWidget(btn_ai)
 
-            if app.source == "custom":
+            if app.source in ("custom", "ai_scanned"):
                 btn_del = QPushButton("删除")
                 btn_del.setFixedSize(56, 28)
                 btn_del.setStyleSheet(
                     "QPushButton { background-color: #fee2e2; color: #ef4444; border: 1px solid #fca5a5; border-radius: 4px; font-size: 11px; }"
                     "QPushButton:hover { background-color: #fecaca; color: #dc2626; }"
                 )
-                btn_del.clicked.connect(lambda _, p=app.install_root: self._remove_custom_app(p))
+                btn_del.clicked.connect(lambda _, p=app.install_root, src=app.source: self._remove_managed_app(p, src))
                 act_layout.addWidget(btn_del)
 
             self.table_apps.setCellWidget(row, 5, act_container)
@@ -296,6 +304,20 @@ class AppManagerView(QWidget):
                 AssetPromoterService.persist_collective(t_dir, app_name=a_name)
                 self.reload_apps(force=True)
 
+    def _remove_managed_app(self, app_path: str, source: str):
+        if source == "ai_scanned":
+            norm_p = os.path.normpath(app_path)
+            reply = QMessageBox.question(
+                self, "确认删除",
+                f"确定从应用拓扑库中移除 AI 扫描下沉的合集吗？\n{norm_p}",
+                QMessageBox.Yes | QMessageBox.No,
+            )
+            if reply == QMessageBox.Yes:
+                RegistryAppDetector.remove_scanned_collective(norm_p)
+                self.reload_apps(force=True)
+        else:
+            self._remove_custom_app(app_path)
+
     def _remove_custom_app(self, app_path: str):
         norm_p = os.path.normpath(app_path)
         low_p = os.path.normcase(norm_p)
@@ -317,6 +339,14 @@ class AppManagerView(QWidget):
             self.reload_apps(force=True)
         else:
             self._dirty = True
+
+    def _on_app_topology_updated(self, added_count: int, total_count: int):
+        """扫描完成后新发现合集自动实时下沉至应用拓扑看板"""
+        if self.isVisible():
+            self.reload_apps(force=True)
+        else:
+            self._dirty = True
+            self.lbl_stats.setText(f"已收录 {total_count} 款应用（刚自动下沉 +{added_count} 个新合集）")
 
     def showEvent(self, event):
         super().showEvent(event)

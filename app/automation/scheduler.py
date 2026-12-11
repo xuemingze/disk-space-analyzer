@@ -110,10 +110,11 @@ class TaskScheduler(QThread):
         scanned_files = []
 
         try:
-            assets = UnifiedScanner.scan_directory(
+            assets = UnifiedScanner.scan_directory_ai_bfs(
                 root_paths=[target_dir],
                 prune_collectives=True,
                 skip_system_protected=True,
+                log_callback=lambda msg, lvl: self.log_emitted.emit(msg, lvl),
                 cancel_check=lambda: self._is_running
             )
 

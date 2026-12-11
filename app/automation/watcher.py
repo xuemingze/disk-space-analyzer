@@ -174,12 +174,13 @@ class RuleWatcher(QThread):
         has_active_settling = False
 
         try:
-            # 委托统一扫描底座：开启 silent=True，完全消除后台轮询的 INFO 日志泛滥
-            assets = UnifiedScanner.scan_directory(
+            # 委托统一 BFS 逐层 AI 协同扫描底座（语义缓存 0ms 复用，开启 silent=True 消除轮询日志泛滥）
+            assets = UnifiedScanner.scan_directory_ai_bfs(
                 root_paths=[watch_dir],
                 prune_collectives=True,
                 skip_system_protected=True,
                 max_depth=3,
+                ai_max_depth=3,
                 cancel_check=lambda: self._is_running,
                 silent=True
             )

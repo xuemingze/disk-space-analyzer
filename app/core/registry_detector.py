@@ -15,6 +15,79 @@ from app.utils.logger import app_logger
 
 
 CUSTOM_APPS_PERSIST_FILE = Path.home() / ".disk_space_analyzer" / "custom_apps.json"
+SCANNED_COLLECTIVES_PERSIST_FILE = Path.home() / ".disk_space_analyzer" / "scanned_collectives.json"
+
+_TOPOLOGY_EXCLUDED_DIR_NAMES = {
+    "node_modules", "__pycache__", ".venv", "venv", ".git", ".svn", ".hg",
+    ".pytest_cache", ".mypy_cache", ".ruff_cache", "cache", "caches",
+    "temp", "tmp", "logs", "log", "dist", "build", "target", "out",
+    "obj", "bin", "debug", "release", "$recycle.bin", "system volume information",
+}
+
+
+def load_scanned_collective_entries(persist_file: Optional[Path] = None) -> List[Dict[str, str]]:
+    """读取扫描自动下沉的应用/合集拓扑记录"""
+    target_file = persist_file or SCANNED_COLLECTIVES_PERSIST_FILE
+    try:
+        if target_file.exists():
+            with open(target_file, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                if isinstance(data, list):
+                    entries: List[Dict[str, str]] = []
+                    seen: Set[str] = set()
+                    for item in data:
+                        if not isinstance(item, dict):
+                            continue
+                        p = os.path.normpath(str(item.get("path", "")).strip())
+                        if not p or p == ".":
+                            continue
+                        low = os.path.normcase(p)
+                        if low in seen:
+                            continue
+                        seen.add(low)
+                        entries.append({
+                            "path": p,
+                            "name": str(item.get("name", "")).strip() or os.path.basename(p),
+                            "publisher": str(item.get("publisher", "")).strip() or "AI 扫描自动下沉",
+                            "version": str(item.get("version", "")).strip(),
+                            "category": str(item.get("category", "")).strip(),
+                        })
+                    return entries
+    except Exception as e:
+        app_logger.debug("读取扫描下沉合集持久化文件失败: %s", e)
+    return []
+
+
+def save_scanned_collective_entries(entries: List[Dict[str, str]], persist_file: Optional[Path] = None) -> bool:
+    """持久化扫描自动下沉的应用/合集拓扑记录"""
+    target_file = persist_file or SCANNED_COLLECTIVES_PERSIST_FILE
+    try:
+        target_file.parent.mkdir(parents=True, exist_ok=True)
+        unique_entries: List[Dict[str, str]] = []
+        seen: Set[str] = set()
+        for item in entries:
+            if not isinstance(item, dict):
+                continue
+            p = os.path.normpath(str(item.get("path", "")).strip())
+            if not p or p == ".":
+                continue
+            low = os.path.normcase(p)
+            if low in seen:
+                continue
+            seen.add(low)
+            unique_entries.append({
+                "path": p,
+                "name": str(item.get("name", "")).strip() or os.path.basename(p),
+                "publisher": str(item.get("publisher", "")).strip() or "AI 扫描自动下沉",
+                "version": str(item.get("version", "")).strip(),
+                "category": str(item.get("category", "")).strip(),
+            })
+        with open(target_file, "w", encoding="utf-8") as f:
+            json.dump(unique_entries, f, indent=2, ensure_ascii=False)
+        return True
+    except Exception as e:
+        app_logger.error("保存扫描下沉合集持久化文件失败: %s", e)
+        return False
 
 
 def load_standalone_custom_apps() -> List[str]:
@@ -263,9 +336,146 @@ class RegistryAppDetector:
                 source="custom"
             )
 
+        # 合并扫描自动下沉的 AI/本地合集拓扑记录（不覆盖注册表/系统内置/用户自定义权威项）
+        scanned_entries = load_scanned_collective_entries()
+        for entry in scanned_entries:
+            orig_p = entry["path"]
+            low_p = os.path.normcase(orig_p)
+            if low_p not in apps:
+                apps[low_p] = InstalledAppInfo(
+                    name=entry["name"],
+                    install_root=orig_p,
+                    publisher=entry.get("publisher") or "AI 扫描自动下沉",
+                    version=entry.get("version") or "",
+                    source="ai_scanned"
+                )
+
         cls._cached_apps = apps
         app_logger.info("已加载已安装软件拓扑索引: 共 %d 款软件", len(apps))
         return apps
+
+    @classmethod
+    def register_scanned_collectives(
+        cls,
+        collectives: List[Any],
+        emit_event: bool = True,
+        persist_file: Optional[Path] = None,
+    ) -> int:
+        """
+        扫描完毕后自动将新发现的原子合集实时下沉到应用拓扑索引库：
+        - 过滤临时/缓存目录（node_modules / __pycache__ / cache 等），避免污染拓扑；
+        - 保留注册表/系统内置/用户自定义高优先级项不被覆盖；
+        - 持久化并广播 event_bus.app_topology_updated 供「应用管理」看板实时刷新。
+        """
+        if not collectives:
+            return 0
+
+        import tempfile
+        target_file = persist_file or SCANNED_COLLECTIVES_PERSIST_FILE
+        is_default_store = (target_file == Path.home() / ".disk_space_analyzer" / "scanned_collectives.json")
+        sys_temp_norm = os.path.normcase(os.path.normpath(tempfile.gettempdir()))
+
+        # 获取已有权威应用索引（不丢失已有 registry / system_builtin / custom）
+        existing_apps = cls.get_installed_apps(force_reload=False)
+        existing_entries = load_scanned_collective_entries(persist_file=target_file)
+        entry_map: Dict[str, Dict[str, str]] = {
+            os.path.normcase(os.path.normpath(e["path"])): e for e in existing_entries
+        }
+
+        added_count = 0
+        for item in collectives:
+            if isinstance(item, dict):
+                p = str(item.get("path") or "").strip()
+                name = str(item.get("name") or "").strip()
+                c_info = item.get("collective_info") or {}
+                c_type = str(item.get("collective_type") or c_info.get("collective_type") or c_info.get("type") or "").strip()
+                cat = str(item.get("category") or c_info.get("suggested_category") or "").strip()
+                is_coll = bool(item.get("is_directory_collective") or item.get("is_collective"))
+            else:
+                p = str(getattr(item, "path", "") or "").strip()
+                name = str(getattr(item, "name", "") or "").strip()
+                c_info = getattr(item, "collective_info", None) or {}
+                c_type = str(getattr(item, "collective_type", "") or c_info.get("collective_type") or c_info.get("type") or "").strip()
+                cat = str(getattr(item, "category", "") or "").strip()
+                is_coll = bool(getattr(item, "is_collective", False))
+
+            if not is_coll or not p:
+                continue
+
+            norm_p = os.path.normpath(p)
+            low_p = os.path.normcase(norm_p)
+            base_low = os.path.basename(norm_p).lower()
+
+            # 过滤盘符根与无效路径
+            if len(low_p) <= 3 or not os.path.splitdrive(low_p)[1].strip(os.sep):
+                continue
+            # 过滤默认全局库下的测试/系统临时目录，防止单元测试污染用户真实拓扑
+            if is_default_store and (
+                low_p.startswith(sys_temp_norm + os.sep)
+                or "pytest-of-" in low_p
+            ):
+                continue
+            # 过滤纯缓存/构建产物/临时目录
+            if (
+                base_low in _TOPOLOGY_EXCLUDED_DIR_NAMES
+                or bool(c_info.get("is_cache"))
+                or "缓存" in cat
+                or "缓存" in c_type
+                or "垃圾" in cat
+            ):
+                continue
+
+            # 若已在注册表、系统预置或用户自定义列表中，跳过（权威优先）
+            prev_app = existing_apps.get(low_p)
+            if prev_app and prev_app.source in ("registry", "system_builtin", "custom"):
+                continue
+
+            display_name = str(c_info.get("software_name") or c_info.get("app_name") or name or os.path.basename(norm_p)).strip()
+            publisher_label = c_type or (cat.split("(")[0].strip() if cat else "AI 扫描自动下沉")
+            new_entry = {
+                "path": norm_p,
+                "name": display_name,
+                "publisher": f"AI下沉 · {publisher_label}" if publisher_label else "AI 扫描自动下沉",
+                "version": str(c_info.get("version") or "").strip(),
+                "category": cat,
+            }
+
+            if low_p not in entry_map:
+                entry_map[low_p] = new_entry
+                added_count += 1
+            else:
+                # 补全更丰富的名称/类型信息
+                old = entry_map[low_p]
+                if new_entry["publisher"] != old.get("publisher") or new_entry["name"] != old.get("name"):
+                    entry_map[low_p] = new_entry
+
+        if added_count > 0:
+            save_scanned_collective_entries(list(entry_map.values()), persist_file=target_file)
+            cls._cached_apps = None
+            cls._cached_roots_sorted = None
+            total_now = len(cls.get_installed_apps(force_reload=True))
+            app_logger.info("已自动下沉 %d 个新扫描合集至应用拓扑库 (当前总收录 %d 款)", added_count, total_now)
+            if emit_event:
+                try:
+                    from app.core.events import event_bus
+                    event_bus.publish_app_topology_updated(added_count, total_now)
+                except Exception:
+                    pass
+        return added_count
+
+    @classmethod
+    def remove_scanned_collective(cls, app_path: str, persist_file: Optional[Path] = None) -> bool:
+        """从扫描下沉应用拓扑记录中移除指定路径"""
+        target_file = persist_file or SCANNED_COLLECTIVES_PERSIST_FILE
+        low_p = os.path.normcase(os.path.normpath(app_path))
+        entries = load_scanned_collective_entries(persist_file=target_file)
+        updated = [e for e in entries if os.path.normcase(os.path.normpath(e["path"])) != low_p]
+        if len(updated) == len(entries):
+            return False
+        save_scanned_collective_entries(updated, persist_file=target_file)
+        cls._cached_apps = None
+        cls._cached_roots_sorted = None
+        return True
 
     @classmethod
     def _extract_app_from_reg_key(cls, winreg, ak, apps_dict: Dict[str, InstalledAppInfo]):

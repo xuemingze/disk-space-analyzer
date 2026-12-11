@@ -163,6 +163,7 @@ class TaskManager(QObject):
         task_id = f"TASK_{int(time.time()*1000)}"
         item = TaskItem(task_id, name, task_type, worker)
         item.status = TaskStatus.QUEUED
+        item.add_log(f"任务已创建: {name} [{task_type.value}]", "info")
         with self._task_lock:
             self._tasks[task_id] = item
             self._save_history()
@@ -181,10 +182,15 @@ class TaskManager(QObject):
                              processed_count: int = None, total_count: int = None,
                              processed_bytes: int = None, total_bytes: int = None,
                              speed: str = None, eta: int = None):
+        phase_changed_log = None
         with self._task_lock:
             item = self._tasks.get(task_id)
             if not item: return
-            if phase is not None: item.current_phase = phase
+            if phase is not None and phase != item.current_phase:
+                item.current_phase = phase
+                if phase.strip():
+                    item.add_log(phase, "info")
+                    phase_changed_log = phase
             if processed_count is not None: item.processed_count = processed_count
             if total_count is not None: item.total_count = total_count
             if processed_bytes is not None: item.processed_bytes = processed_bytes
@@ -202,6 +208,8 @@ class TaskManager(QObject):
                 item.status = TaskStatus.RUNNING
 
         self.task_updated.emit(item)
+        if phase_changed_log:
+            self.task_log_appended.emit(task_id, phase_changed_log, "info")
 
     def append_log(self, task_id: str, message: str, level: str = "info"):
         with self._task_lock:
@@ -210,6 +218,8 @@ class TaskManager(QObject):
         self.task_log_appended.emit(task_id, message, level)
 
     def set_task_status(self, task_id: str, status: TaskStatus, error_msg: str = None):
+        status_log = None
+        status_level = "info"
         with self._task_lock:
             item = self._tasks.get(task_id)
             if not item: return
@@ -222,17 +232,26 @@ class TaskManager(QObject):
                 item.eta_seconds = 0
                 if not item.current_phase or item.current_phase in ("准备就绪", "排队中") or "正在" in item.current_phase:
                     item.current_phase = "已完成"
+                elapsed = max(0.0, time.time() - item.start_time)
+                status_log = f"任务已完成 (总耗时 {elapsed:.1f}s)"
+                status_level = "success"
+                item.add_log(status_log, status_level)
             elif status in (TaskStatus.FAILED, TaskStatus.CANCELED):
                 item.eta_seconds = 0
                 item.current_speed = "0 B/s"
                 if not item.current_phase or item.current_phase in ("准备就绪", "排队中"):
                     item.current_phase = "执行失败" if status == TaskStatus.FAILED else "已取消"
+                status_log = f"任务失败: {error_msg}" if status == TaskStatus.FAILED else "任务已被用户取消"
+                status_level = "error" if status == TaskStatus.FAILED else "warn"
+                item.add_log(status_log, status_level)
             if status in (TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.CANCELED):
                 item.end_time = time.time()
                 item.worker = None
             self._save_history()
 
         self.task_updated.emit(item)
+        if status_log:
+            self.task_log_appended.emit(task_id, status_log, status_level)
         if status in (TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.CANCELED):
             self.task_finished.emit(item)
 
@@ -245,8 +264,10 @@ class TaskManager(QObject):
             if item.worker and hasattr(item.worker, "pause"):
                 item.worker.pause()
             item.status = TaskStatus.PAUSED
+            item.add_log("任务已暂停", "warn")
             self._save_history()
             self.task_updated.emit(item)
+        self.task_log_appended.emit(task_id, "任务已暂停", "warn")
 
     def resume_task(self, task_id: str):
         with self._task_lock:
@@ -256,8 +277,10 @@ class TaskManager(QObject):
             item.status = TaskStatus.RUNNING
             if item.worker and hasattr(item.worker, "resume"):
                 item.worker.resume()
+            item.add_log("任务已恢复运行", "info")
             self._save_history()
             self.task_updated.emit(item)
+        self.task_log_appended.emit(task_id, "任务已恢复运行", "info")
 
     def cancel_task(self, task_id: str):
         with self._task_lock:
@@ -270,9 +293,11 @@ class TaskManager(QObject):
             item.status = TaskStatus.CANCELED
             item.end_time = time.time()
             item.worker = None
+            item.add_log("任务已被用户中止", "warn")
             self._save_history()
             
         self.task_updated.emit(item)
+        self.task_log_appended.emit(task_id, "任务已被用户中止", "warn")
         self.task_finished.emit(item)
 
     def clear_history(self):

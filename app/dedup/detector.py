@@ -60,7 +60,7 @@ class DedupDetector:
             if progress_cb:
                 progress_cb("phase1_scan", s_idx + 1, len(valid_sources), f"正在遍历源目录: {os.path.basename(src)}")
 
-            asset_units = UnifiedScanner.scan_directory(
+            asset_units = UnifiedScanner.scan_directory_ai_bfs(
                 root_paths=[src],
                 prune_collectives=self.config.prune_collectives,
                 skip_system_protected=self.config.skip_system_protected,

@@ -52,17 +52,33 @@ class BaseScanTask(QThread):
 
 
 class DirectoryScanTask(BaseScanTask):
-    """阶段一：轻量级目录遍历与元数据收集"""
+    """阶段一：轻量级目录遍历与元数据收集（支持 AI 逐层协同合集裁决与实时进度/日志流）"""
     progress_updated = Signal(str, object, object)
+    phase_changed = Signal(str)
+    phase1_progress_pct = Signal(float)
+    log_emitted = Signal(str, str)
     finished_ok = Signal(dict)
 
-    def __init__(self, target_paths, skip_system_protected, enable_duplicate_detection, ignore_folders=None, prune_collectives=True, min_top_file_size=300 * 1024 * 1024, parent=None):
+    def __init__(
+        self,
+        target_paths,
+        skip_system_protected,
+        enable_duplicate_detection,
+        ignore_folders=None,
+        prune_collectives=True,
+        min_top_file_size=300 * 1024 * 1024,
+        enable_ai_layer_scan: bool = False,
+        ai_max_depth: int = 4,
+        parent=None,
+    ):
         super().__init__(parent)
         self.target_paths = target_paths
         self.skip_system_protected = skip_system_protected
         self.enable_duplicate_detection = enable_duplicate_detection
         self.prune_collectives = prune_collectives
         self.min_top_file_size = min_top_file_size
+        self.enable_ai_layer_scan = bool(enable_ai_layer_scan)
+        self.ai_max_depth = max(1, int(ai_max_depth))
         import os
         self.ignore_folders = [os.path.normcase(os.path.normpath(p)) for p in (ignore_folders or []) if p.strip()]
         self.skipped_ignored_count = 0
@@ -89,26 +105,62 @@ class DirectoryScanTask(BaseScanTask):
             
             last_ui_update = time.time()
             throttle_interval = app_config.get("perf_options", "ui_throttle_ms", default=60) / 1000.0
+            has_explicit_pct = False
 
             def _ui_callback(curr_path: str, cur_files: int, cur_bytes: int):
                 now_t = time.time()
                 nonlocal last_ui_update
                 if now_t - last_ui_update >= throttle_interval:
                     self.progress_updated.emit(curr_path, cur_files, cur_bytes)
+                    if not has_explicit_pct:
+                        # 非 AI 逐层模式或底层快速遍历期间，提供平滑递增的阶段一实时进度 (5% -> 40%)
+                        import math
+                        smooth_pct = min(40.0, 5.0 + 35.0 * (1.0 - math.exp(-cur_files / 1500.0)))
+                        self.phase1_progress_pct.emit(smooth_pct)
                     last_ui_update = now_t
+
+            def _phase_pct_callback(pct: float, phase_text: str):
+                nonlocal has_explicit_pct
+                has_explicit_pct = True
+                self.phase1_progress_pct.emit(float(pct))
+                if phase_text:
+                    self.phase_changed.emit(phase_text)
+
+            def _log_callback(msg: str, level: str = "info"):
+                self.log_emitted.emit(str(msg), str(level or "info"))
 
             def _on_ignore(p):
                 self.skipped_ignored_count += 1
 
-            asset_units = UnifiedScanner.scan_directory(
-                root_paths=self.target_paths,
-                prune_collectives=self.prune_collectives,
-                skip_system_protected=self.skip_system_protected,
-                ignore_folders=self.ignore_folders,
-                progress_callback=_ui_callback,
-                cancel_check=lambda: self.check_pause_cancel(),
-                on_ignore_callback=_on_ignore
-            )
+            self.phase1_progress_pct.emit(3.0)
+            if self.enable_ai_layer_scan:
+                asset_units = UnifiedScanner.scan_directory_ai_bfs(
+                    root_paths=self.target_paths,
+                    prune_collectives=self.prune_collectives,
+                    skip_system_protected=self.skip_system_protected,
+                    ignore_folders=self.ignore_folders,
+                    progress_callback=_ui_callback,
+                    phase_progress_callback=_phase_pct_callback,
+                    log_callback=_log_callback,
+                    cancel_check=lambda: self.check_pause_cancel(),
+                    ai_max_depth=self.ai_max_depth,
+                    on_ignore_callback=_on_ignore,
+                )
+            else:
+                self.log_emitted.emit(
+                    f"启动高速本地扫描引擎 (目标: {', '.join(self.target_paths)} | 忽略目录: {len(self.ignore_folders)} 条)",
+                    "info",
+                )
+                asset_units = UnifiedScanner.scan_directory(
+                    root_paths=self.target_paths,
+                    prune_collectives=self.prune_collectives,
+                    skip_system_protected=self.skip_system_protected,
+                    ignore_folders=self.ignore_folders,
+                    progress_callback=_ui_callback,
+                    cancel_check=lambda: self.check_pause_cancel(),
+                    on_ignore_callback=_on_ignore
+                )
+            self.phase1_progress_pct.emit(44.0)
 
             for asset in asset_units:
                 if not self.check_pause_cancel():
@@ -124,6 +176,13 @@ class DirectoryScanTask(BaseScanTask):
 
                 if asset.is_collective:
                     c_tag = asset.collective_type or "实体集体"
+                    resolved_tag = asset.tag or f"原子保全 ({c_tag})"
+                    resolved_phase = (
+                        "阶段一AI逐层已裁决 (原子保全)"
+                        if (asset.tag and "AI实时裁决" in asset.tag)
+                        else "阶段一已归类 (原子保全)"
+                    )
+                    subpath = asset.target_subpath or ""
                     finfo = {
                         "name": asset.name,
                         "path": asset.path,
@@ -133,18 +192,22 @@ class DirectoryScanTask(BaseScanTask):
                         "mtime": asset.mtime,
                         "ext": "",
                         "scan_root": asset.scan_root or self.target_paths[0],
-                        "tag": f"原子保全 ({c_tag})",
+                        "tag": resolved_tag,
                         "reason": asset.reason or "检测为不可拆分原子实体集体，整盘保全",
-                        "phase_status": "阶段一已归类 (原子保全)",
+                        "phase_status": resolved_phase,
                         "is_directory_collective": True,
                         "collective_info": asset.collective_info,
                         "umbrella_anchor": asset.umbrella_anchor,
-                        "is_snapshot_backup": asset.is_snapshot_backup
+                        "is_snapshot_backup": asset.is_snapshot_backup,
+                        "target_subpath": subpath,
+                        "suggested_archive_path": f"{cat}/{subpath}" if subpath else "",
+                        "metadata": asset.metadata,
+                        "normalized_name": asset.normalized_name,
                     }
                 else:
                     heuristic = get_heuristic_redundant_tag(asset.path, asset.name, f_size)
-                    f_tag = heuristic[0] if heuristic else "独立资产项"
-                    f_reason = heuristic[1] if heuristic else f"标准{cat}单项文件"
+                    f_tag = heuristic[0] if heuristic else (asset.tag or "独立资产项")
+                    f_reason = heuristic[1] if heuristic else (asset.reason or f"标准{cat}单项文件")
                     f_phase = f"规则识别 ({heuristic[0]})" if heuristic else "阶段一已归类"
                     f_is_rec = heuristic[2] if (heuristic and len(heuristic) > 2) else False
 
@@ -155,6 +218,7 @@ class DirectoryScanTask(BaseScanTask):
                         f_phase = "阶段一已归类 (同源同宿保全)"
                         f_is_rec = False
 
+                    subpath = asset.target_subpath or ""
                     finfo = {
                         "name": asset.name,
                         "path": asset.path,
@@ -168,7 +232,11 @@ class DirectoryScanTask(BaseScanTask):
                         "phase_status": f_phase,
                         "is_recommended": f_is_rec,
                         "umbrella_anchor": asset.umbrella_anchor,
-                        "is_snapshot_backup": asset.is_snapshot_backup
+                        "is_snapshot_backup": asset.is_snapshot_backup,
+                        "target_subpath": subpath,
+                        "suggested_archive_path": f"{cat}/{subpath}" if subpath else "",
+                        "metadata": asset.metadata,
+                        "normalized_name": asset.normalized_name,
                     }
 
                 # 严格门槛：>= min_top_file_size (300MB) 入选 Top 100
@@ -518,14 +586,30 @@ class ScanWorker(QObject):
     不执行具体耗时工作，负责组装 Phase1 -> Phase2 -> Phase3，与主线程交互
     """
     phase1_completed = Signal(dict)
+    phase1_progress_pct = Signal(float)
     phase2_progress = Signal(object, object, str, int, int, int)
     phase2_completed = Signal(dict)
     phase3_completed = Signal(dict)
     progress_updated = Signal(str, object, object)
     phase_changed = Signal(str)
+    log_emitted = Signal(str, str)
     scan_error = Signal(str)
 
-    def __init__(self, target_paths, enable_duplicate_detection=True, hash_algorithm="md5", skip_system_protected=True, concurrency=4, ignore_folders=None, task_id=None, prune_collectives=True, min_top_file_size=300 * 1024 * 1024, parent=None):
+    def __init__(
+        self,
+        target_paths,
+        enable_duplicate_detection=True,
+        hash_algorithm="md5",
+        skip_system_protected=True,
+        concurrency=4,
+        ignore_folders=None,
+        task_id=None,
+        prune_collectives=True,
+        min_top_file_size=300 * 1024 * 1024,
+        enable_ai_layer_scan: bool = False,
+        ai_max_depth: int = 4,
+        parent=None,
+    ):
         super().__init__(parent)
         self.target_paths = target_paths
         self.enable_duplicate_detection = enable_duplicate_detection
@@ -536,6 +620,8 @@ class ScanWorker(QObject):
         self.task_id = task_id
         self.prune_collectives = prune_collectives
         self.min_top_file_size = min_top_file_size
+        self.enable_ai_layer_scan = bool(enable_ai_layer_scan)
+        self.ai_max_depth = max(1, int(ai_max_depth))
         
         self.current_task: Optional[BaseScanTask] = None
         self._is_running = False
@@ -567,7 +653,12 @@ class ScanWorker(QObject):
         self._is_running = True
         self._is_canceled = False
         self.total_start_time = time.time()
-        self.phase_changed.emit("阶段 1/3: 正在快速遍历目录与统计空间结构 (os.scandir 高速索引)...")
+        init_phase = (
+            "阶段 1/3: 正在启动 AI 逐层协同目录扫描与合集实时裁决..."
+            if self.enable_ai_layer_scan
+            else "阶段 1/3: 正在快速遍历目录与统计空间结构 (os.scandir 高速索引)..."
+        )
+        self.phase_changed.emit(init_phase)
         
         # 核心修复：扫描启动前，重新严格解析当前生效配置，避免复用旧快照
         from app.config import app_config
@@ -577,6 +668,10 @@ class ScanWorker(QObject):
         
         app_logger.info(f"[ScanWorker] 启动扫描，目标路径: {self.target_paths}")
         app_logger.info(f"[ScanWorker] 加载忽略路径列表: {len(self.ignore_folders)} 条 (配置来源: {source})")
+        self.log_emitted.emit(
+            f"启动全景扫描 | 目标: {', '.join(self.target_paths)} | AI逐层裁决: {'开启' if self.enable_ai_layer_scan else '关闭'} | 哈希查重: {'开启' if self.enable_duplicate_detection else '关闭'}",
+            "info",
+        )
         
         self.current_task = DirectoryScanTask(
             self.target_paths, 
@@ -584,9 +679,14 @@ class ScanWorker(QObject):
             self.enable_duplicate_detection,
             ignore_folders=self.ignore_folders,
             prune_collectives=self.prune_collectives,
-            min_top_file_size=self.min_top_file_size
+            min_top_file_size=self.min_top_file_size,
+            enable_ai_layer_scan=self.enable_ai_layer_scan,
+            ai_max_depth=self.ai_max_depth,
         )
         self.current_task.progress_updated.connect(self.progress_updated)
+        self.current_task.phase_changed.connect(self.phase_changed)
+        self.current_task.phase1_progress_pct.connect(self.phase1_progress_pct)
+        self.current_task.log_emitted.connect(self.log_emitted)
         self.current_task.finished_ok.connect(self._on_phase1_finished)
         self.current_task.error.connect(self._on_error)
         self.current_task.start()
@@ -595,10 +695,20 @@ class ScanWorker(QObject):
         if self._is_canceled: return
         
         self.phase1_cache = result
+        self.log_emitted.emit(
+            f"阶段一完成 (耗时 {result.get('elapsed_seconds', 0)}s) | 合集: {result.get('collective_count', 0)} 个 | 独立项: {result.get('standalone_file_count', 0)} 个 | 底层文件: {result.get('total_files', 0):,} 个 | 总容量: {format_size(result.get('total_bytes', 0))}",
+            "success",
+        )
         emit_result = {k: v for k, v in result.items() if k not in ["size_candidates"]}
         self.phase1_completed.emit(emit_result)
         
         if self.enable_duplicate_detection:
+            dup_groups = result.get("dup_candidate_groups_count", 0)
+            dup_files = result.get("dup_candidate_files_count", 0)
+            self.log_emitted.emit(
+                f"进入阶段二哈希比对：初筛候选 {dup_groups} 组 ({dup_files} 个文件)，算法: {self.hash_algorithm}，并发线程: {self.concurrency}",
+                "info",
+            )
             self.phase_changed.emit(f"阶段 2/3: 正在进行大小初筛与分块哈希深度比对 (并发数: {self.concurrency})...")
             self.current_task = HashTask(result["size_candidates"], self.concurrency, self.hash_algorithm)
             self.current_task.phase2_progress.connect(self.phase2_progress)
@@ -607,10 +717,15 @@ class ScanWorker(QObject):
             # 在 PyQt 中，信号触发为同步（QueuedConnection），这里启动新线程是无阻塞的，主线程能立刻返回处理其他事件
             self.current_task.start()
         else:
+            self.log_emitted.emit("已关闭分块哈希查重，跳过阶段二直接汇总", "info")
             self._on_phase2_finished({"elapsed_seconds": 0, "duplicate_groups_count": 0, "duplicate_wasted_bytes": 0, "cache_hits": 0, "file_to_duplicate_group": {}, "duplicate_groups": {}})
 
     def _on_phase2_finished(self, result: dict):
         if self._is_canceled: return
+        self.log_emitted.emit(
+            f"阶段二哈希比对完成 (耗时 {result.get('elapsed_seconds', 0)}s) | 确认重复 {result.get('duplicate_groups_count', 0)} 组 (浪费 {format_size(result.get('duplicate_wasted_bytes', 0))}) | 缓存命中 {result.get('cache_hits', 0)} 次",
+            "success",
+        )
         self.phase2_completed.emit(result)
         
         self.phase_changed.emit("阶段 3/3: 正在汇总全景分析数据并生成智能治理建议...")
@@ -638,6 +753,11 @@ class ScanWorker(QObject):
         result["task_id"] = getattr(self, "task_id", "Unknown") or "Unknown"
         import datetime
         result["timestamp"] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+        self.log_emitted.emit(
+            f"阶段三汇总完成 (总耗时 {result.get('total_elapsed_seconds', 0)}s) | 预估可释放 {format_size(result.get('reclaimable_bytes', 0) + result.get('duplicate_wasted_bytes', 0))}",
+            "success",
+        )
         
         self.current_task = None
         self.phase1_cache.clear() # 释放内存
@@ -646,4 +766,5 @@ class ScanWorker(QObject):
     def _on_error(self, err: str):
         self._is_running = False
         self.current_task = None
+        self.log_emitted.emit(f"扫描过程发生异常: {err}", "error")
         self.scan_error.emit(err)
