@@ -586,109 +586,103 @@ class OrganizePreviewDialog(QDialog):
         self.update_stats()
 
 
+    @staticmethod
+    def _sub_target_path(dest_obj: ArchiveDestinationPath, sub: dict, is_dir: bool) -> str:
+        rel = sub.get("relative_path", "")
+        if rel and is_dir:
+            return dest_obj.relative_join(rel)
+        return dest_obj.relative_join(sub.get("name", Path(rel).name if rel else "unnamed"))
+
+    def _apply_group_destination_update(
+        self,
+        item: QTreeWidgetItem,
+        u_data: dict,
+        group: dict,
+        dest_obj: ArchiveDestinationPath,
+        new_cat: Optional[str] = None,
+    ):
+        new_target = str(dest_obj)
+        is_dir = group.get("is_directory_group", True)
+        group["target_root"] = new_target
+        if new_cat is not None:
+            group["effective_category"] = new_cat
+            group["suggested_category"] = new_cat
+            group["source"] = "User"
+            group["require_confirmation"] = True
+        item.setData(0, Qt.UserRole, u_data)
+
+        for orig_g in self.classification_items:
+            if orig_g.get("group_id") == group.get("group_id") or orig_g.get("original_root") == group.get("original_root"):
+                orig_g["target_root"] = new_target
+                orig_g["source"] = "User"
+                orig_g["require_confirmation"] = True
+                if new_cat is not None:
+                    orig_g["effective_category"] = new_cat
+                    orig_g["suggested_category"] = new_cat
+                o_dir = orig_g.get("is_directory_group", True)
+                for sub in orig_g.get("sub_items", []):
+                    sub["target_path"] = self._sub_target_path(dest_obj, sub, o_dir)
+
+        orig_root = group.get("original_root", "")
+        if new_cat is not None:
+            item.setText(2, new_cat)
+        item.setText(3, new_target)
+        item.setText(1, f"{group.get('app_name', Path(orig_root).name)} [User]")
+        item.setForeground(1, QBrush(QColor("#D97706")))
+
+        for i in range(item.childCount()):
+            child = item.child(i)
+            c_data = child.data(0, Qt.UserRole)
+            if c_data and c_data.get("type") == "file":
+                sub = c_data["data"]
+                sub["target_path"] = self._sub_target_path(dest_obj, sub, is_dir)
+                child.setData(0, Qt.UserRole, c_data)
+                if new_cat is not None:
+                    child.setText(2, new_cat)
+                child.setText(3, sub["target_path"])
+
+        for sub in group.get("sub_items", []):
+            sub["target_path"] = self._sub_target_path(dest_obj, sub, is_dir)
+
+        HistorySuggestionProvider.record_path(new_target)
+        pattern_name = group.get("name", Path(orig_root).name if orig_root else "")
+        morph = MorphologyType.SEALED_COLLECTIVE if group.get("is_directory_group") else MorphologyType.INDEPENDENT_ASSET
+        TopologyRoutingTable.instance().record_user_override(
+            pattern_or_name=pattern_name,
+            new_cat=new_cat if new_cat is not None else group.get("effective_category", group.get("suggested_category", "未分类/待人工确认")),
+            new_target=new_target,
+            morphology=morph,
+        )
+        self.tree.viewport().update()
+
     def _on_category_edited(self, item: QTreeWidgetItem, new_cat_name: str):
         """处理建议归档分类就地微调修改，基于 ArchiveDestinationPath 防重去冗余并全域同构级联更新"""
         u_data = item.data(0, Qt.UserRole)
         if not u_data or not new_cat_name:
             return
-
         item_type = u_data.get("type")
         if item_type == "group":
             group = u_data["data"]
-            old_cat = group.get("effective_category", group.get("suggested_category", ""))
-            if new_cat_name == old_cat:
+            if new_cat_name == group.get("effective_category", group.get("suggested_category", "")):
                 return
-
-            group["effective_category"] = new_cat_name
-            group["suggested_category"] = new_cat_name
-            group["source"] = "User"
-            group["require_confirmation"] = True
-
-            # 通过 ArchiveDestinationPath 构建新的目标根目录 (彻底去除重复段)
-            orig_root_p = Path(group.get("original_root", ""))
-            clean_sub = sanitize_subpath(group.get("recommended_subpath", ""))
             dest_obj = ArchiveDestinationPath.build(
                 dest_root=self.destination_root,
                 category=new_cat_name,
-                subpath=clean_sub,
-                entity_name=orig_root_p.name,
-                is_dir=group.get("is_directory_group", True)
+                subpath=sanitize_subpath(group.get("recommended_subpath", "")),
+                entity_name=Path(group.get("original_root", "")).name,
+                is_dir=group.get("is_directory_group", True),
             )
-            group["target_root"] = str(dest_obj)
-            item.setData(0, Qt.UserRole, u_data)
-
-            # 同步更新 self.classification_items 原始数据引用
-            for orig_g in self.classification_items:
-                if orig_g.get("group_id") == group.get("group_id") or orig_g.get("original_root") == group.get("original_root"):
-                    orig_g["target_root"] = str(dest_obj)
-                    orig_g["effective_category"] = new_cat_name
-                    orig_g["suggested_category"] = new_cat_name
-                    orig_g["source"] = "User"
-                    orig_g["require_confirmation"] = True
-                    for sub in orig_g.get("sub_items", []):
-                        rel = sub.get("relative_path", "")
-                        if rel and orig_g.get("is_directory_group", True):
-                            sub["target_path"] = dest_obj.relative_join(rel)
-                        else:
-                            sub["target_path"] = dest_obj.relative_join(sub.get("name", Path(rel).name if rel else "unnamed"))
-
-            item.setText(2, new_cat_name)
-            item.setText(3, str(dest_obj))
-            app_name = group.get("app_name", orig_root_p.name)
-            item.setText(1, f"{app_name} [User]")
-            item.setForeground(1, QBrush(QColor("#D97706")))  # Warn amber
-
-            # 记录历史路径
-            HistorySuggestionProvider.record_path(str(dest_obj))
-
-            # 手动修改顶格覆盖主路由表 (USER_CONFIRMED 强制覆盖且永不被 AI 冲刷)
-            orig_root = group.get("original_root", "")
-            pattern_name = group.get("name", Path(orig_root).name if orig_root else "")
-            morph = MorphologyType.SEALED_COLLECTIVE if group.get("is_directory_group") else MorphologyType.INDEPENDENT_ASSET
-            TopologyRoutingTable.instance().record_user_override(
-                pattern_or_name=pattern_name,
-                new_cat=new_cat_name,
-                new_target=str(dest_obj),
-                morphology=morph
-            )
-
-            # 级联更新已展开的子项
-            for i in range(item.childCount()):
-                child = item.child(i)
-                c_data = child.data(0, Qt.UserRole)
-                if c_data and c_data.get("type") == "file":
-                    sub = c_data["data"]
-                    rel = sub.get("relative_path", "")
-                    if rel and group.get("is_directory_group", True):
-                        new_sub_target = dest_obj.relative_join(rel)
-                    else:
-                        new_sub_target = dest_obj.relative_join(sub.get("name", Path(rel).name if rel else "unnamed"))
-                    sub["target_path"] = new_sub_target
-                    child.setData(0, Qt.UserRole, c_data)
-                    child.setText(2, new_cat_name)
-                    child.setText(3, new_sub_target)
-
-            # 确保原始数据模型中的 sub_items 也同步更新 (针对尚未展开的节点)
-            for sub in group.get("sub_items", []):
-                rel = sub.get("relative_path", "")
-                if rel and group.get("is_directory_group", True):
-                    sub["target_path"] = dest_obj.relative_join(rel)
-                else:
-                    sub["target_path"] = dest_obj.relative_join(sub.get("name", Path(rel).name if rel else "unnamed"))
-
-            self.tree.viewport().update()
-
+            self._apply_group_destination_update(item, u_data, group, dest_obj, new_cat=new_cat_name)
         elif item_type == "file":
             sub = u_data["data"]
             sub["category"] = new_cat_name
             item.setText(2, new_cat_name)
-            sub_name = sub.get("name", "")
-            if sub_name:
+            if sub.get("name"):
                 TopologyRoutingTable.instance().record_user_override(
-                    pattern_or_name=sub_name,
+                    pattern_or_name=sub["name"],
                     new_cat=new_cat_name,
                     new_target=sub.get("target_path", ""),
-                    morphology=MorphologyType.INDEPENDENT_ASSET
+                    morphology=MorphologyType.INDEPENDENT_ASSET,
                 )
             self.tree.viewport().update()
 
@@ -697,92 +691,29 @@ class OrganizePreviewDialog(QDialog):
         u_data = item.data(0, Qt.UserRole)
         if not u_data or not new_path_str:
             return
-
         dest_obj = ArchiveDestinationPath(new_path_str)
         is_safe, reason = dest_obj.is_safe()
         if not is_safe:
             QMessageBox.warning(self, "规划路径不合法", f"所填写的归档规划路径存在安全风险: {reason}")
             return
-
         HistorySuggestionProvider.record_path(new_path_str)
 
         item_type = u_data.get("type")
         if item_type == "group":
             group = u_data["data"]
-            old_path = group.get("target_root", "")
-            if new_path_str == old_path:
-                return
-
-            group["target_root"] = new_path_str
-            item.setData(0, Qt.UserRole, u_data)
-
-            # 同步更新 self.classification_items 原始数据引用
-            for orig_g in self.classification_items:
-                if orig_g.get("group_id") == group.get("group_id") or orig_g.get("original_root") == group.get("original_root"):
-                    orig_g["target_root"] = new_path_str
-                    orig_g["source"] = "User"
-                    orig_g["require_confirmation"] = True
-                    for sub in orig_g.get("sub_items", []):
-                        rel = sub.get("relative_path", "")
-                        if rel and orig_g.get("is_directory_group", True):
-                            sub["target_path"] = dest_obj.relative_join(rel)
-                        else:
-                            sub["target_path"] = dest_obj.relative_join(sub.get("name", Path(rel).name if rel else "unnamed"))
-
-            item.setText(3, new_path_str)
-            orig_root_p = Path(group.get("original_root", ""))
-            app_name = group.get("app_name", orig_root_p.name)
-            item.setText(1, f"{app_name} [User]")
-            item.setForeground(1, QBrush(QColor("#D97706")))
-
-            # 级联更新已展开的子项
-            for i in range(item.childCount()):
-                child = item.child(i)
-                c_data = child.data(0, Qt.UserRole)
-                if c_data and c_data.get("type") == "file":
-                    sub = c_data["data"]
-                    rel = sub.get("relative_path", "")
-                    if rel and group.get("is_directory_group", True):
-                        new_sub_target = dest_obj.relative_join(rel)
-                    else:
-                        new_sub_target = dest_obj.relative_join(sub.get("name", Path(rel).name if rel else "unnamed"))
-                    sub["target_path"] = new_sub_target
-                    child.setData(0, Qt.UserRole, c_data)
-                    child.setText(3, new_sub_target)
-
-            # 确保原始数据模型中的 sub_items 也同步更新
-            for sub in group.get("sub_items", []):
-                rel = sub.get("relative_path", "")
-                if rel and group.get("is_directory_group", True):
-                    sub["target_path"] = dest_obj.relative_join(rel)
-                else:
-                    sub["target_path"] = dest_obj.relative_join(sub.get("name", Path(rel).name if rel else "unnamed"))
-
-            # 手动修改顶格覆盖主路由表 (USER_CONFIRMED 强制覆盖且永不被 AI 冲刷)
-            orig_root = group.get("original_root", "")
-            pattern_name = group.get("name", Path(orig_root).name if orig_root else "")
-            morph = MorphologyType.SEALED_COLLECTIVE if group.get("is_directory_group") else MorphologyType.INDEPENDENT_ASSET
-            TopologyRoutingTable.instance().record_user_override(
-                pattern_or_name=pattern_name,
-                new_cat=group.get("effective_category", group.get("suggested_category", "未分类/待人工确认")),
-                new_target=new_path_str,
-                morphology=morph
-            )
-
-            self.tree.viewport().update()
-
+            if new_path_str != group.get("target_root", ""):
+                self._apply_group_destination_update(item, u_data, group, dest_obj, new_cat=None)
         elif item_type == "file":
             sub = u_data["data"]
             sub["target_path"] = new_path_str
             item.setData(0, Qt.UserRole, u_data)
             item.setText(3, new_path_str)
-            sub_name = sub.get("name", "")
-            if sub_name:
+            if sub.get("name"):
                 TopologyRoutingTable.instance().record_user_override(
-                    pattern_or_name=sub_name,
+                    pattern_or_name=sub["name"],
                     new_cat=sub.get("category", "未分类/待人工确认"),
                     new_target=new_path_str,
-                    morphology=MorphologyType.INDEPENDENT_ASSET
+                    morphology=MorphologyType.INDEPENDENT_ASSET,
                 )
             self.tree.viewport().update()
 
@@ -790,99 +721,75 @@ class OrganizePreviewDialog(QDialog):
         """向下兼容历史调用"""
         self._on_category_edited(group_item, new_cat_name)
 
+    def _materialize_group_children(self, item: QTreeWidgetItem, progress=None, files_processed: int = 0) -> int:
+        u_data = item.data(0, Qt.UserRole)
+        if not u_data or u_data.get("type") != "group":
+            return files_processed
+        parent_check_state = item.checkState(0)
+        item.removeChild(item.child(0))
+        group = u_data["data"]
+        risk = group.get("risk_level", "未知风险")
+        risk_color = QColor("#15803D" if "低风险" in risk else ("#D97706" if "中风险" in risk else "#EF4444"))
+        child_cat = group.get("effective_category", group.get("suggested_category", ""))
+        action_txt = group.get("action", "")
+        trace_txt = f"R:{group.get('report_id','-')} | T:{group.get('task_id','-')}"
+        child_bg, child_fg = QBrush(QColor("#ECFDF3")), QBrush(QColor("#18181B"))
+        cat_fg, path_fg, risk_fg = QBrush(QColor("#0284C7")), QBrush(QColor("#D96B16")), QBrush(risk_color)
+        from app.utils.file_helper import format_size
+
+        new_children = []
+        for sub in group.get("sub_items", []):
+            if progress and progress.wasCanceled():
+                break
+            ch = QTreeWidgetItem()
+            ch.setFlags(ch.flags() | Qt.ItemIsUserCheckable | Qt.ItemIsAutoTristate | Qt.ItemIsEditable | Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+            ch.setCheckState(0, parent_check_state)
+            ch.setData(0, Qt.UserRole, {"type": "file", "data": sub, "parent_group": group})
+            vals = (sub.get("relative_path", ""), "-", child_cat, sub.get("target_path", ""), "包含在目录单元中", format_size(sub.get("size", 0)), "-", risk, action_txt, trace_txt)
+            for c_col, v in enumerate(vals):
+                ch.setText(c_col, v)
+                ch.setBackground(c_col, child_bg)
+                ch.setForeground(c_col, child_fg)
+            for c_col in (2, 6, 7, 8):
+                ch.setTextAlignment(c_col, Qt.AlignCenter)
+            ch.setTextAlignment(5, Qt.AlignRight | Qt.AlignVCenter)
+            ch.setForeground(2, cat_fg)
+            ch.setForeground(3, path_fg)
+            ch.setForeground(7, risk_fg)
+            new_children.append(ch)
+            if len(new_children) >= 500:
+                item.addChildren(new_children)
+                files_processed += len(new_children)
+                new_children = []
+                if progress:
+                    progress.setValue(files_processed)
+                if not os.environ.get("QT_QPA_PLATFORM"):
+                    QApplication.processEvents()
+        if new_children:
+            item.addChildren(new_children)
+            files_processed += len(new_children)
+            if progress:
+                progress.setValue(files_processed)
+        return files_processed
 
     def _on_item_expanded(self, item):
         if item.childCount() == 1 and item.child(0).text(0) == "加载中...":
             u_data = item.data(0, Qt.UserRole)
-            if not u_data or u_data.get("type") != "group": return
-            
-            parent_check_state = item.checkState(0)
-            item.removeChild(item.child(0))
-            group = u_data["data"]
-            sub_items = group.get("sub_items", [])
-            total_files = len(sub_items)
-            
-            use_progress = total_files > 500
+            if not u_data or u_data.get("type") != "group":
+                return
+            total_files = len(u_data["data"].get("sub_items", []))
             progress = None
-            if use_progress:
+            if total_files > 500:
                 progress = QProgressDialog("正在加载当前目录项...", "取消", 0, total_files, self)
                 progress.setWindowTitle("节点展开")
                 progress.setWindowModality(Qt.WindowModal)
                 progress.setMinimumDuration(0)
-            
-            risk = group.get("risk_level", "未知风险")
-            if "低风险" in risk: risk_color = QColor("#15803D")
-            elif "中风险" in risk: risk_color = QColor("#D97706")
-            else: risk_color = QColor("#EF4444")
-                
             self.tree.setUpdatesEnabled(False)
-            new_children = []
-            files_processed = 0
-            batch_size = 500
-            
-            from app.utils.file_helper import format_size
-            
             try:
-                for i, sub in enumerate(sub_items):
-                    if use_progress and progress.wasCanceled():
-                        break
-                        
-                    child_item = QTreeWidgetItem()
-                    child_item.setFlags(
-                        child_item.flags() |
-                        Qt.ItemIsUserCheckable |
-                        Qt.ItemIsAutoTristate |
-                        Qt.ItemIsEditable |
-                        Qt.ItemIsEnabled |
-                        Qt.ItemIsSelectable
-                    )
-                    child_item.setCheckState(0, parent_check_state)
-                    
-                    child_item.setData(0, Qt.UserRole, {"type": "file", "data": sub, "parent_group": group})
-                    child_item.setText(0, sub.get("relative_path", ""))
-                    child_item.setText(1, "-")
-                    child_cat = group.get("effective_category", group.get("suggested_category", ""))
-                    child_item.setText(2, child_cat)
-                    child_item.setTextAlignment(2, Qt.AlignCenter)
-                    child_item.setText(3, sub.get("target_path", ""))
-                    child_item.setText(4, "包含在目录单元中")
-                    child_item.setText(5, format_size(sub.get("size", 0)))
-                    child_item.setTextAlignment(5, Qt.AlignRight | Qt.AlignVCenter)
-                    child_item.setText(6, "-")
-                    child_item.setTextAlignment(6, Qt.AlignCenter)
-                    child_item.setText(7, risk)
-                    child_item.setTextAlignment(7, Qt.AlignCenter)
-                    child_item.setForeground(7, QBrush(risk_color))
-                    child_item.setText(8, group.get("action", ""))
-                    child_item.setTextAlignment(8, Qt.AlignCenter)
-                    child_item.setText(9, f"R:{group.get('report_id','-')} | T:{group.get('task_id','-')}")
-                    # 子项统一绿底白字，第2列天蓝，第3列琥珀金
-                    child_bg = QBrush(QColor("#ECFDF3"))
-                    child_fg = QBrush(QColor("#18181B"))
-                    for c_col in range(10):
-                        child_item.setBackground(c_col, child_bg)
-                        child_item.setForeground(c_col, child_fg)
-                    child_item.setForeground(2, QBrush(QColor("#0284C7")))
-                    child_item.setForeground(3, QBrush(QColor("#D96B16")))
-                    new_children.append(child_item)
-                    
-                    if len(new_children) >= batch_size:
-                        item.addChildren(new_children)
-                        new_children = []
-                        files_processed += batch_size
-                        if use_progress and progress:
-                            progress.setValue(files_processed)
-                            if not os.environ.get("QT_QPA_PLATFORM"):
-                                QApplication.processEvents()
-                            
-                if new_children:
-                    item.addChildren(new_children)
-                    files_processed += len(new_children)
-                    if use_progress and progress:
-                        progress.setValue(files_processed)
+                self._materialize_group_children(item, progress=progress)
             finally:
                 self.tree.setUpdatesEnabled(True)
-                if use_progress and progress:
+                if progress:
                     progress.setValue(total_files)
 
     def _expand_all_with_progress(self):
@@ -890,114 +797,31 @@ class OrganizePreviewDialog(QDialog):
             self.tree.itemExpanded.disconnect(self._on_item_expanded)
         except RuntimeError:
             pass
-        groups_to_expand = []
-        for i in range(self.tree.topLevelItemCount()):
-            item = self.tree.topLevelItem(i)
-            if not item.isExpanded():
-                groups_to_expand.append(item)
-                
+        groups_to_expand = [self.tree.topLevelItem(i) for i in range(self.tree.topLevelItemCount()) if not self.tree.topLevelItem(i).isExpanded()]
         if not groups_to_expand:
             self.tree.itemExpanded.connect(self._on_item_expanded)
             return
 
-        total_files = 0
-        for item in groups_to_expand:
-            u_data = item.data(0, Qt.UserRole)
-            if u_data and u_data.get("type") == "group":
-                total_files += len(u_data["data"].get("sub_items", []))
-
-        use_progress = total_files > 500 and not os.environ.get("QT_QPA_PLATFORM")
-        if use_progress:
+        total_files = sum(
+            len((it.data(0, Qt.UserRole) or {}).get("data", {}).get("sub_items", []))
+            for it in groups_to_expand
+            if (it.data(0, Qt.UserRole) or {}).get("type") == "group"
+        )
+        progress = None
+        if total_files > 500 and not os.environ.get("QT_QPA_PLATFORM"):
             progress = QProgressDialog("正在分批展开目录树...", "取消", 0, total_files, self)
             progress.setWindowTitle("批量展开")
             progress.setWindowModality(Qt.WindowModal)
             progress.setMinimumDuration(0)
-        else:
-            progress = None
-        
-        from app.utils.file_helper import format_size
+
         files_processed = 0
-        batch_size = 500
         self.tree.setUpdatesEnabled(False)
-        
         try:
             for item in groups_to_expand:
                 if progress and progress.wasCanceled():
                     break
-                u_data = item.data(0, Qt.UserRole)
-                if not u_data or u_data.get("type") != "group":
-                    continue
-                
                 if item.childCount() == 1 and item.child(0).text(0) == "加载中...":
-                    parent_check_state = item.checkState(0)
-                    item.removeChild(item.child(0))
-                    group = u_data["data"]
-                    risk = group.get("risk_level", "未知风险")
-                    if "低风险" in risk: risk_color = QColor("#15803D")
-                    elif "中风险" in risk: risk_color = QColor("#D97706")
-                    else: risk_color = QColor("#EF4444")
-                    
-                    sub_items = group.get("sub_items", [])
-                    new_children = []
-                    for i, sub in enumerate(sub_items):
-                        if progress and progress.wasCanceled():
-                            break
-                        child_item = QTreeWidgetItem()
-                        child_item.setFlags(
-                            child_item.flags() |
-                            Qt.ItemIsUserCheckable |
-                            Qt.ItemIsAutoTristate |
-                            Qt.ItemIsEditable |
-                            Qt.ItemIsEnabled |
-                            Qt.ItemIsSelectable
-                        )
-                        child_item.setCheckState(0, parent_check_state)
-                        
-                        child_item.setData(0, Qt.UserRole, {"type": "file", "data": sub, "parent_group": group})
-                        child_item.setText(0, sub.get("relative_path", ""))
-                        child_item.setText(1, "-")
-                        child_cat = group.get("effective_category", group.get("suggested_category", ""))
-                        child_item.setText(2, child_cat)
-                        child_item.setTextAlignment(2, Qt.AlignCenter)
-                        child_item.setText(3, sub.get("target_path", ""))
-                        child_item.setText(4, "包含在目录单元中")
-                        child_item.setText(5, format_size(sub.get("size", 0)))
-                        child_item.setTextAlignment(5, Qt.AlignRight | Qt.AlignVCenter)
-                        child_item.setText(6, "-")
-                        child_item.setTextAlignment(6, Qt.AlignCenter)
-                        child_item.setText(7, risk)
-                        child_item.setTextAlignment(7, Qt.AlignCenter)
-                        child_item.setForeground(7, QBrush(risk_color))
-                        child_item.setText(8, group.get("action", ""))
-                        child_item.setTextAlignment(8, Qt.AlignCenter)
-                        child_item.setText(9, f"R:{group.get('report_id','-')} | T:{group.get('task_id','-')}")
-                        # 子项统一绿底白字，第2列天蓝，第3列琥珀金
-                        child_bg = QBrush(QColor("#ECFDF3"))
-                        child_fg = QBrush(QColor("#18181B"))
-                        for c_col in range(10):
-                            child_item.setBackground(c_col, child_bg)
-                            child_item.setForeground(c_col, child_fg)
-                        child_item.setForeground(2, QBrush(QColor("#0284C7")))
-                        child_item.setForeground(3, QBrush(QColor("#D96B16")))
-                        new_children.append(child_item)
-                        
-                        if len(new_children) >= batch_size:
-                            item.addChildren(new_children)
-                            new_children = []
-                            files_processed += batch_size
-                            if progress:
-                                progress.setValue(files_processed)
-                            if not os.environ.get("QT_QPA_PLATFORM"):
-                                QApplication.processEvents()
-                            
-                    if new_children:
-                        item.addChildren(new_children)
-                        files_processed += len(new_children)
-                        if progress:
-                            progress.setValue(files_processed)
-                        if not os.environ.get("QT_QPA_PLATFORM"):
-
-                            QApplication.processEvents()
+                    files_processed = self._materialize_group_children(item, progress=progress, files_processed=files_processed)
                 item.setExpanded(True)
         finally:
             self.tree.setUpdatesEnabled(True)

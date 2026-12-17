@@ -6,7 +6,7 @@ import string
 import subprocess
 from datetime import datetime
 from pathlib import Path
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Tuple
 
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
@@ -32,6 +32,7 @@ from app.ui.components.overview_widgets import (
     create_emblem_label,
     _format_gb,
 )
+from app.ui.components.cleanup_review_widget import CleanupReviewWidget
 from app.ui.icons import get_svg_icon
 from app.ui.components.chart_widget import SpaceDistributionChartWidget
 from app.ui.components.data_table import FileDataGridWidget
@@ -243,11 +244,13 @@ class HomeView(QWidget):
         self.toggle_config_btn.setMinimumHeight(36)
         self.toggle_config_btn.clicked.connect(self.toggle_scan_config_drawer)
 
-        self.open_review_btn = QPushButton("上次结果")
+        self.open_review_btn = QPushButton("清理审查")
         self.open_review_btn.setProperty("class", "SecondaryButton")
         self.open_review_btn.setCursor(QCursor(Qt.PointingHandCursor))
         self.open_review_btn.setMinimumHeight(36)
-        self.open_review_btn.clicked.connect(lambda: self.show_review_mode())
+        self.open_review_btn.clicked.connect(
+            lambda: self.show_review_mode(self.tabs.indexOf(self.cleanup_review_widget))
+        )
 
         self.start_scan_btn = QPushButton("扫描")
         self.start_scan_btn.setProperty("class", "PrimaryButton")
@@ -473,6 +476,8 @@ class HomeView(QWidget):
         # 0.6 「上次扫描的大头」列表卡片
         self.top_items_card = TopReclaimableListCard()
         self.top_items_card.open_review_requested.connect(self.show_review_mode)
+        self.top_items_card.archive_item_requested.connect(lambda p: self.execute_archive_paths_async([p]))
+        self.top_items_card.delete_item_requested.connect(lambda p: self.execute_cleanup_paths([p]))
         overview_layout.addWidget(self.top_items_card)
 
         overview_layout.addStretch()
@@ -536,37 +541,10 @@ class HomeView(QWidget):
         self.chart_widget = SpaceDistributionChartWidget()
         self.tabs.addTab(self.chart_widget, "空间全景分布")
 
-        self.global_detail_table = FileDataGridWidget(is_selectable=True)
-        self.global_detail_table.selection_changed_signal.connect(self.on_redundant_selection_changed)
-        self.global_detail_table.migrate_requested_signal.connect(self.execute_archive_paths_async)
-        self.global_detail_table.promote_collective_requested.connect(self.on_promote_collective_requested)
-        self.global_detail_table.path_edited_signal.connect(self.on_asset_path_edited)
-        self.global_detail_table.category_changed_signal.connect(self.on_asset_category_changed)
-        self.tabs.addTab(self.global_detail_table, "全局扫描资产明细")
-
-        self.duplicate_table = FileDataGridWidget(is_selectable=True)
-        self.duplicate_table.selection_changed_signal.connect(self.on_redundant_selection_changed)
-        self.duplicate_table.migrate_requested_signal.connect(self.execute_archive_paths_async)
-        self.duplicate_table.promote_collective_requested.connect(self.on_promote_collective_requested)
-        self.duplicate_table.path_edited_signal.connect(self.on_asset_path_edited)
-        self.duplicate_table.category_changed_signal.connect(self.on_asset_category_changed)
-        self.tabs.addTab(self.duplicate_table, "重复资产明细")
-
-        self.releasable_table = FileDataGridWidget(is_selectable=True)
-        self.releasable_table.selection_changed_signal.connect(self.on_redundant_selection_changed)
-        self.releasable_table.migrate_requested_signal.connect(self.execute_archive_paths_async)
-        self.releasable_table.promote_collective_requested.connect(self.on_promote_collective_requested)
-        self.releasable_table.path_edited_signal.connect(self.on_asset_path_edited)
-        self.releasable_table.category_changed_signal.connect(self.on_asset_category_changed)
-        self.tabs.addTab(self.releasable_table, "可释放资产明细")
-
-        self.top100_table = FileDataGridWidget(is_selectable=True)
-        self.top100_table.selection_changed_signal.connect(self.on_redundant_selection_changed)
-        self.top100_table.migrate_requested_signal.connect(self.execute_archive_paths_async)
-        self.top100_table.promote_collective_requested.connect(self.on_promote_collective_requested)
-        self.top100_table.path_edited_signal.connect(self.on_asset_path_edited)
-        self.top100_table.category_changed_signal.connect(self.on_asset_category_changed)
-        self.tabs.addTab(self.top100_table, "Top 100 超大资产")
+        self.global_detail_table = self._create_asset_table("全局扫描资产明细")
+        self.duplicate_table = self._create_asset_table("重复资产明细")
+        self.releasable_table = self._create_asset_table("可释放资产明细")
+        self.top100_table = self._create_asset_table("Top 100 超大资产")
 
         self.rollback_tab = RollbackWidget()
         self.tabs.addTab(self.rollback_tab, "快照与安全回滚")
@@ -634,6 +612,12 @@ class HomeView(QWidget):
         report_layout.addWidget(report_splitter)
         self.tabs.addTab(report_widget, "AI 深度分析报告")
 
+        # 三档分层「清理审查」工作台（首要清理 / 需你决定 / 不推荐清理，含完整删除解释与白名单）
+        self.cleanup_review_widget = CleanupReviewWidget(self)
+        self.cleanup_review_widget.selection_changed_signal.connect(self._on_cleanup_review_selection_changed)
+        self.cleanup_review_widget.whitelist_added_signal.connect(self._on_whitelist_path_added)
+        self.tabs.addTab(self.cleanup_review_widget, "🧹 清理审查")
+
         self.tab_fullscreen_btn = QPushButton("⛶ 放大当前标签页")
         self.tab_fullscreen_btn.setStyleSheet(
             "QPushButton { background-color: transparent; border: none; font-weight: 600; "
@@ -665,30 +649,18 @@ class HomeView(QWidget):
         bottom_layout.setContentsMargins(12, 9, 12, 9)
         bottom_layout.setSpacing(6)
 
-        self.btn_select_all = QPushButton("全选")
-        self.btn_select_all.setProperty("class", "SecondaryButton")
-        self.btn_select_all.setStyleSheet("padding: 6px 10px;")
-        self.btn_select_all.clicked.connect(lambda: self.get_active_table().select_all(True))
-
-        self.btn_invert_sel = QPushButton("反选")
-        self.btn_invert_sel.setProperty("class", "SecondaryButton")
-        self.btn_invert_sel.setStyleSheet("padding: 6px 10px;")
-        self.btn_invert_sel.clicked.connect(lambda: self.get_active_table().invert_selection())
-
-        self.btn_select_rec = QPushButton("仅选推荐")
-        self.btn_select_rec.setProperty("class", "SecondaryButton")
-        self.btn_select_rec.setStyleSheet("padding: 6px 10px;")
-        self.btn_select_rec.clicked.connect(self.trigger_ai_recommendation_only)
-
-        self.btn_clear_sel = QPushButton("清空")
-        self.btn_clear_sel.setProperty("class", "SecondaryButton")
-        self.btn_clear_sel.setStyleSheet("padding: 6px 10px;")
-        self.btn_clear_sel.clicked.connect(lambda: self.get_active_table().select_all(False))
-
-        bottom_layout.addWidget(self.btn_select_all)
-        bottom_layout.addWidget(self.btn_invert_sel)
-        bottom_layout.addWidget(self.btn_select_rec)
-        bottom_layout.addWidget(self.btn_clear_sel)
+        for attr, text, slot in (
+            ("btn_select_all", "全选", lambda: self._active_selection_target().select_all(True)),
+            ("btn_invert_sel", "反选", lambda: self._active_selection_target().invert_selection()),
+            ("btn_select_rec", "仅选推荐", self.trigger_ai_recommendation_only),
+            ("btn_clear_sel", "清空", lambda: self._active_selection_target().select_all(False)),
+        ):
+            btn = QPushButton(text)
+            btn.setProperty("class", "SecondaryButton")
+            btn.setStyleSheet("padding: 6px 10px;")
+            btn.clicked.connect(slot)
+            setattr(self, attr, btn)
+            bottom_layout.addWidget(btn)
 
         self.selection_stat_label = QLabel("已选中: 0 个 (0 B)")
         self.selection_stat_label.setStyleSheet("color: #52525B; font-size: 12.5px; font-weight: 600; margin-left: 6px; border: none;")
@@ -767,8 +739,12 @@ class HomeView(QWidget):
                 self.current_scan_result.get("reclaimable_bytes", 0)
                 + self.current_scan_result.get("duplicate_wasted_bytes", 0)
             )
-            top100 = self.current_scan_result.get("top_100_files", [])
-            decide_bytes = sum(int(f.get("size", 0)) for f in top100[:10]) if top100 else 0
+            opt_b = self.current_scan_result.get("optional_decide_bytes")
+            if opt_b is not None and int(opt_b) > 0:
+                decide_bytes = int(opt_b)
+            else:
+                top100 = self.current_scan_result.get("top_100_files", [])
+                decide_bytes = sum(int(f.get("size", 0)) for f in top100[:10]) if top100 else 0
 
         try:
             usage = shutil.disk_usage(drive_root if os.path.exists(drive_root) else "C:\\")
@@ -823,28 +799,25 @@ class HomeView(QWidget):
             value_color="#1E9E5A"
         )
 
-        # 构建「上次扫描的大头」列表（优先冗余/重复，不足则补充超大资产）
+        # 构建「上次扫描的大头」列表（优先安全推荐清理项，再补充需你决定与超大资产；绝不把非推荐项误标为“可直接清理”）
         candidates: List[Dict[str, Any]] = []
         seen_paths = set()
-        for f in sorted(redundant_files, key=lambda x: int(x.get("size", 0)), reverse=True):
-            p = f.get("path", "")
-            if p and p not in seen_paths:
-                seen_paths.add(p)
-                entry = dict(f)
-                entry["_is_direct_clean"] = True
-                candidates.append(entry)
+        for pool, check_direct in ((redundant_files, True), (top100_files or all_files, False)):
             if len(candidates) >= 6:
                 break
-
-        if len(candidates) < 6:
-            pool = top100_files if top100_files else all_files
             for f in sorted(pool, key=lambda x: int(x.get("size", 0)), reverse=True):
+                if f.get("protected") or f.get("governance_tier") == "keep":
+                    continue
                 p = f.get("path", "")
                 if p and p not in seen_paths:
                     seen_paths.add(p)
-                    candidates.append(dict(f))
-                if len(candidates) >= 6:
-                    break
+                    entry = dict(f)
+                    entry["_is_direct_clean"] = bool(
+                        check_direct and (f.get("is_recommended") or f.get("is_duplicate_copy") or f.get("governance_tier") == "primary")
+                    )
+                    candidates.append(entry)
+                    if len(candidates) >= 6:
+                        break
 
         self.top_items_card.set_items(candidates)
         self.refresh_overview_metadata()
@@ -871,12 +844,42 @@ class HomeView(QWidget):
             self.tab_fullscreen_btn.setToolTip("将当前标签页放大至填满主区域")
 
         # 切换 Tab 时实时刷新底部选中统计栏，确保数值与当前活跃视图严格一致
+        if self.tabs.currentWidget() is getattr(self, "cleanup_review_widget", None):
+            self._on_cleanup_review_selection_changed(
+                len(self.cleanup_review_widget.checked_paths),
+                self.cleanup_review_widget.checked_bytes,
+            )
+            return
         active_tbl = self.get_active_table()
         if active_tbl:
             self.on_redundant_selection_changed(
                 len(active_tbl.source_model.checked_paths),
                 active_tbl.source_model.checked_bytes
             )
+
+    def _is_cleanup_review_active(self) -> bool:
+        return self.tabs.currentWidget() is getattr(self, "cleanup_review_widget", None)
+
+    def _active_selection_target(self):
+        return self.cleanup_review_widget if self._is_cleanup_review_active() else self.get_active_table()
+
+    def _on_cleanup_review_selection_changed(self, count: object, total_bytes: object):
+        if self._is_cleanup_review_active():
+            self.selection_stat_label.setText(f"已选中: {int(count)} 个 · {format_size(int(total_bytes))}")
+
+    def _on_whitelist_path_added(self, path: str):
+        """将清理审查页加入白名单的路径持久化至忽略保护列表，并同步刷新四张明细表。"""
+        if not path:
+            return
+        norm_p = os.path.normpath(path)
+        existing = list(app_config.get("ignore_folders", default=[]) or [])
+        low_set = {os.path.normcase(os.path.normpath(p)) for p in existing}
+        if os.path.normcase(norm_p) not in low_set:
+            existing.append(norm_p)
+            app_config.set("ignore_folders", existing, level="global")
+        self.duplicate_table.remove_paths([norm_p])
+        self.releasable_table.remove_paths([norm_p])
+        self.phase_label.setText(f"🛡️ 已加入白名单（不再提示清理）: {os.path.basename(norm_p)}")
             
     def is_tab_fullscreen(self) -> bool:
         idx = getattr(self, "tabs", None)
@@ -886,29 +889,49 @@ class HomeView(QWidget):
 
     def _setup_gui_logger(self):
         import logging
-        from PySide6.QtCore import QMetaObject, Qt, Q_ARG
+        from collections import deque
+        from PySide6.QtCore import QTimer
+
+        # 限制日志面板最大块数并按 200ms 批量刷新，杜绝海量日志洪峰堵塞 Qt 主事件循环导致 Not Responding
+        self.ai_log_edit.document().setMaximumBlockCount(400)
+        self._gui_log_buf = deque(maxlen=400)
+
         class GuiLogHandler(logging.Handler):
-            def __init__(self, text_edit):
+            def __init__(self, buf):
                 super().__init__()
-                self.text_edit = text_edit
+                self._buf = buf
                 self.setFormatter(logging.Formatter("[%(asctime)s] [%(levelname)s] %(message)s", "%H:%M:%S"))
 
             def emit(self, record):
                 try:
-                    import shiboken6
-                    if not shiboken6.isValid(self.text_edit):
-                        app_logger.removeHandler(self)
-                        return
-                    msg = self.format(record)
-                    QMetaObject.invokeMethod(self.text_edit, "append", Qt.QueuedConnection, Q_ARG(str, msg))
+                    self._buf.append(self.format(record))
                 except Exception:
-                    try:
-                        app_logger.removeHandler(self)
-                    except Exception:
-                        pass
-                
-        self.gui_log_handler = GuiLogHandler(self.ai_log_edit)
+                    pass
+
+        self.gui_log_handler = GuiLogHandler(self._gui_log_buf)
         app_logger.addHandler(self.gui_log_handler)
+
+        self._gui_log_flush_timer = QTimer(self)
+        self._gui_log_flush_timer.setInterval(200)
+        self._gui_log_flush_timer.timeout.connect(self._flush_gui_logs)
+        self._gui_log_flush_timer.start()
+
+    def _flush_gui_logs(self):
+        if not self._gui_log_buf:
+            return
+        try:
+            import shiboken6
+            if not shiboken6.isValid(self.ai_log_edit):
+                self._gui_log_flush_timer.stop()
+                app_logger.removeHandler(self.gui_log_handler)
+                return
+            batch = []
+            while self._gui_log_buf and len(batch) < 120:
+                batch.append(self._gui_log_buf.popleft())
+            if batch:
+                self.ai_log_edit.append("\n".join(batch))
+        except Exception:
+            pass
 
     def toggle_pause_ai_report(self):
         if not getattr(self, "ai_worker", None) or not self.ai_worker.isRunning():
@@ -968,107 +991,96 @@ class HomeView(QWidget):
         if curr_item:
             self.custom_paths_list.takeItem(self.custom_paths_list.row(curr_item))
 
+    def _create_asset_table(self, tab_title: str) -> FileDataGridWidget:
+        tbl = FileDataGridWidget(is_selectable=True)
+        tbl.selection_changed_signal.connect(self.on_redundant_selection_changed)
+        tbl.migrate_requested_signal.connect(self.execute_archive_paths_async)
+        tbl.promote_collective_requested.connect(self.on_promote_collective_requested)
+        tbl.path_edited_signal.connect(self.on_asset_path_edited)
+        tbl.category_changed_signal.connect(self.on_asset_category_changed)
+        self.tabs.addTab(tbl, tab_title)
+        return tbl
+
+    def _all_asset_tables(self) -> Tuple[FileDataGridWidget, ...]:
+        return (self.global_detail_table, self.duplicate_table, self.releasable_table, self.top100_table)
+
+    def _remove_paths_from_all_views(self, paths: List[str], sync_scan_result: bool = False):
+        if not paths:
+            return
+        for tbl in self._all_asset_tables():
+            tbl.remove_paths(paths)
+        if hasattr(self, "cleanup_review_widget"):
+            self.cleanup_review_widget.remove_paths(paths)
+        if sync_scan_result and self.current_scan_result:
+            m_set = {os.path.normcase(os.path.normpath(p)) for p in paths}
+            for key in ("all_scanned_files", "redundant_files", "top_100_files"):
+                if isinstance(self.current_scan_result.get(key), list):
+                    self.current_scan_result[key] = [
+                        it for it in self.current_scan_result[key]
+                        if os.path.normcase(os.path.normpath(it.get("path", ""))) not in m_set
+                    ]
+            self._sync_overview_from_scan_result(self.current_scan_result)
+
+    def _apply_plan_to_all_tables(self, exec_plan: List[Dict[str, Any]]) -> Tuple[int, int]:
+        hits = [tbl.apply_ai_execution_plan(exec_plan) for tbl in self._all_asset_tables()]
+        return hits[0], hits[2]
+
+    @staticmethod
+    def _format_asset_count_str(data: Dict[str, Any]) -> Tuple[int, int, int, int, str]:
+        c_cnt = data.get("collective_count", 0)
+        s_cnt = data.get("standalone_file_count", 0)
+        tot_assets = c_cnt + s_cnt
+        total_phys = data.get("total_files", 0)
+        files_str = f"{tot_assets:,} 项 ({c_cnt} 集体 / {s_cnt} 独立单项)" if c_cnt > 0 else f"{total_phys:,} 个独立单项资产"
+        return c_cnt, s_cnt, tot_assets, total_phys, files_str
+
+    def _get_selected_action_paths(self) -> List[str]:
+        return self.cleanup_review_widget.get_checked_paths() if self._is_cleanup_review_active() else self.get_active_table().get_checked_paths()
+
+    def _open_organize_preview(self, classified_results: List[Dict[str, Any]], dest_root: str):
+        dlg = OrganizePreviewDialog(classification_items=classified_results, destination_root=dest_root, parent=self)
+        if dlg.exec():
+            processed_paths = [it["original_path"] for it in getattr(dlg, "last_summary", {}).get("items", []) if "original_path" in it]
+            self._remove_paths_from_all_views(processed_paths)
+
     def get_active_table(self) -> FileDataGridWidget:
-        idx = self.tabs.currentIndex()
-        if idx == 1:
-            return self.global_detail_table
-        elif idx == 2:
-            return self.duplicate_table
-        elif idx == 3:
-            return self.releasable_table
-        elif idx == 4:
-            return self.top100_table
-        return self.global_detail_table
+        return {
+            1: self.global_detail_table, 2: self.duplicate_table,
+            3: self.releasable_table, 4: self.top100_table,
+        }.get(self.tabs.currentIndex(), self.global_detail_table)
+
+    def _sync_asset_fields_across_views(self, item: Dict[str, Any], forced_path: Optional[str] = None):
+        target_path = item.get("path")
+        if not target_path:
+            return
+        norm_target = os.path.normcase(os.path.normpath(target_path))
+        fields = {k: item[k] for k in ("category", "suggested_archive_path", "target_subpath", "tag", "phase_status") if item.get(k)}
+        if forced_path is not None:
+            fields["suggested_archive_path"] = forced_path
+            fields["target_subpath"] = forced_path
+
+        for table in self._all_asset_tables():
+            for row, data_item in enumerate(table.source_model._data):
+                p = data_item.get("path")
+                if p and (p == target_path or os.path.normcase(os.path.normpath(p)) == norm_target):
+                    data_item.update(fields)
+                    table.source_model.dataChanged.emit(
+                        table.source_model.index(row, 0),
+                        table.source_model.index(row, table.source_model.columnCount() - 1),
+                    )
+        if self.current_scan_result:
+            for key in ("all_scanned_files", "redundant_files", "top_100_files"):
+                for f_item in (self.current_scan_result.get(key) or ()):
+                    p = f_item.get("path")
+                    if p and (p == target_path or os.path.normcase(os.path.normpath(p)) == norm_target):
+                        f_item.update(fields)
+        self.recalculate_space_distribution()
 
     def on_asset_path_edited(self, item: Dict[str, Any], new_path: str):
-        """
-        建议归档规划路径就地手动修改后，同构同步四大表格并触发空间分布多级聚合重算
-        """
-        target_path = item.get("path")
-        if not target_path:
-            return
-        norm_target = os.path.normcase(os.path.normpath(target_path))
-
-        tables = [self.global_detail_table, self.duplicate_table, self.releasable_table, self.top100_table]
-        for table in tables:
-            for row, data_item in enumerate(table.source_model._data):
-                p = data_item.get("path")
-                if p and (p == target_path or os.path.normcase(os.path.normpath(p)) == norm_target):
-                    data_item["suggested_archive_path"] = new_path
-                    data_item["target_subpath"] = new_path
-                    if item.get("category"):
-                        data_item["category"] = item["category"]
-                    if item.get("tag"):
-                        data_item["tag"] = item["tag"]
-                    if item.get("phase_status"):
-                        data_item["phase_status"] = item["phase_status"]
-                    idx1 = table.source_model.index(row, 0)
-                    idx2 = table.source_model.index(row, table.source_model.columnCount() - 1)
-                    table.source_model.dataChanged.emit(idx1, idx2)
-
-        if self.current_scan_result:
-            for key in ["all_scanned_files", "redundant_files", "top_100_files"]:
-                if key in self.current_scan_result and isinstance(self.current_scan_result[key], list):
-                    for f_item in self.current_scan_result[key]:
-                        p = f_item.get("path")
-                        if p and (p == target_path or os.path.normcase(os.path.normpath(p)) == norm_target):
-                            f_item["suggested_archive_path"] = new_path
-                            f_item["target_subpath"] = new_path
-                            if item.get("category"):
-                                f_item["category"] = item["category"]
-                            if item.get("tag"):
-                                f_item["tag"] = item["tag"]
-                            if item.get("phase_status"):
-                                f_item["phase_status"] = item["phase_status"]
-
-        self.recalculate_space_distribution()
+        self._sync_asset_fields_across_views(item, forced_path=new_path)
 
     def on_asset_category_changed(self, item: Dict[str, Any]):
-        """
-        分类树吸附或右键树状级联分类变更后，同构同步四大表格并触发空间分布多级聚合重算
-        """
-        target_path = item.get("path")
-        if not target_path:
-            return
-        norm_target = os.path.normcase(os.path.normpath(target_path))
-
-        tables = [self.global_detail_table, self.duplicate_table, self.releasable_table, self.top100_table]
-        for table in tables:
-            for row, data_item in enumerate(table.source_model._data):
-                p = data_item.get("path")
-                if p and (p == target_path or os.path.normcase(os.path.normpath(p)) == norm_target):
-                    if item.get("category"):
-                        data_item["category"] = item["category"]
-                    if item.get("suggested_archive_path"):
-                        data_item["suggested_archive_path"] = item["suggested_archive_path"]
-                    if item.get("target_subpath"):
-                        data_item["target_subpath"] = item["target_subpath"]
-                    if item.get("tag"):
-                        data_item["tag"] = item["tag"]
-                    if item.get("phase_status"):
-                        data_item["phase_status"] = item["phase_status"]
-                    idx1 = table.source_model.index(row, 0)
-                    idx2 = table.source_model.index(row, table.source_model.columnCount() - 1)
-                    table.source_model.dataChanged.emit(idx1, idx2)
-
-        if self.current_scan_result:
-            for key in ["all_scanned_files", "redundant_files", "top_100_files"]:
-                if key in self.current_scan_result and isinstance(self.current_scan_result[key], list):
-                    for f_item in self.current_scan_result[key]:
-                        p = f_item.get("path")
-                        if p and (p == target_path or os.path.normcase(os.path.normpath(p)) == norm_target):
-                            if item.get("category"):
-                                f_item["category"] = item["category"]
-                            if item.get("suggested_archive_path"):
-                                f_item["suggested_archive_path"] = item["suggested_archive_path"]
-                            if item.get("target_subpath"):
-                                f_item["target_subpath"] = item["target_subpath"]
-                            if item.get("tag"):
-                                f_item["tag"] = item["tag"]
-                            if item.get("phase_status"):
-                                f_item["phase_status"] = item["phase_status"]
-
-        self.recalculate_space_distribution()
+        self._sync_asset_fields_across_views(item)
 
     def recalculate_space_distribution(self):
         """
@@ -1214,14 +1226,7 @@ class HomeView(QWidget):
 
     def on_phase1_completed(self, p1_result: dict):
         self.phase_label.setText(f"✅ 阶段一完成 (耗时 {p1_result['elapsed_seconds']}s) - 正在进入阶段二哈希比对...")
-        c_cnt = p1_result.get("collective_count", 0)
-        s_cnt = p1_result.get("standalone_file_count", 0)
-        tot_assets = c_cnt + s_cnt
-        total_phys = p1_result.get("total_files", 0)
-        if c_cnt > 0:
-            files_str = f"{tot_assets:,} 项 ({c_cnt} 集体 / {s_cnt} 独立单项)"
-        else:
-            files_str = f"{total_phys:,} 个独立单项资产"
+        c_cnt, s_cnt, tot_assets, total_phys, files_str = self._format_asset_count_str(p1_result)
 
         self.stat_cards.update_stats(
             total_bytes_str=format_size(p1_result["total_bytes"]),
@@ -1287,15 +1292,7 @@ class HomeView(QWidget):
         self.current_scan_result = result
         self.phase_label.setText(f"🎉 全流程扫描完成 (总耗时 {result['total_elapsed_seconds']}s)")
         self.speed_label.setText("")
-
-        c_cnt = result.get("collective_count", 0)
-        s_cnt = result.get("standalone_file_count", 0)
-        tot_assets = c_cnt + s_cnt
-        total_phys = result.get("total_files", 0)
-        if c_cnt > 0:
-            files_str = f"{tot_assets:,} 项 ({c_cnt} 集体 / {s_cnt} 独立单项)"
-        else:
-            files_str = f"{total_phys:,} 个独立单项资产"
+        c_cnt, s_cnt, tot_assets, total_phys, files_str = self._format_asset_count_str(result)
 
         self.stat_cards.update_stats(
             total_bytes_str=format_size(result["total_bytes"]),
@@ -1318,7 +1315,7 @@ class HomeView(QWidget):
         self.tabs.setTabText(3, f"🗑️ 可释放资产明细 (规则识别) [{len(releasable_files)}]")
 
         all_files = result.get("all_scanned_files", [])
-        if all_files:
+        if all_files and len(all_files) != self.global_detail_table.source_model.rowCount():
             self.global_detail_table.populate_data(all_files, result["total_bytes"])
             self.tabs.setTabText(1, f"📑 全局扫描资产明细 [{len(all_files)}]")
 
@@ -1333,8 +1330,22 @@ class HomeView(QWidget):
         elif all_files:
             self.tabs.setCurrentIndex(1)
 
-        # 同步刷新 Purrge 概览仪表盘（磁盘分段条、三列指标卡与大头列表）
+        # 同步刷新 Purrge 概览仪表盘（磁盘分段条、三列指标卡与大头列表）及三档「清理审查」工作台
         self._sync_overview_from_scan_result(result)
+        judged_label = (
+            "BFS AI + 规则判断"
+            if (self.chk_ai_layer_scan.isChecked() and bool((app_config.get("llm", default={}) or {}).get("api_key")))
+            else "按规则判断"
+        )
+        self.cleanup_review_widget.populate_from_scan_result(
+            result,
+            drive_root=self._get_primary_drive_root(),
+            judged_by=judged_label,
+        )
+        cr_idx = self.tabs.indexOf(self.cleanup_review_widget)
+        if cr_idx >= 0:
+            actionable_cnt = len(self.cleanup_review_widget._tier_items["primary"]) + len(self.cleanup_review_widget._tier_items["optional"])
+            self.tabs.setTabText(cr_idx, f"🧹 清理审查 [{actionable_cnt}]")
 
         # 准则一架构：AI 为核心编排器，本地的抛出必须要缩紧、精准
         # 扫描目录后独立资产如果超过 100，80% 可能性是集合判断错误，由用户决定运行文件整理或强制 AI 总结，绝不因超时直接越权
@@ -1482,18 +1493,7 @@ class HomeView(QWidget):
             return
         dlg = MigrationDialog(selected_paths=paths, parent=self)
         if dlg.exec():
-            self.global_detail_table.remove_paths(paths)
-            self.duplicate_table.remove_paths(paths)
-            self.releasable_table.remove_paths(paths)
-            self.top100_table.remove_paths(paths)
-
-    def execute_migration_selected(self):
-        table = self.get_active_table()
-        checked_paths = table.get_checked_paths()
-        if not checked_paths:
-            QMessageBox.warning(self, "提示", "请先在列表中勾选需要迁移的文件或文件夹！")
-            return
-        self.open_migration_dialog_for_paths(checked_paths)
+            self._remove_paths_from_all_views(paths)
 
     def trigger_ai_recommendation_only(self):
         """
@@ -1503,6 +1503,13 @@ class HomeView(QWidget):
         2. 若尚无 AI 执行清单，则以本地安全启发式打标为兜底，直接勾选推荐项；
         3. 作用于当前活跃表格，并即时联动更新底部统计栏与状态反馈，0 延迟、0 阻塞。
         """
+        if self._is_cleanup_review_active():
+            cnt = self.cleanup_review_widget.select_recommended_only()
+            self.phase_label.setText(
+                f"📌 仅选推荐: 已勾选 {cnt} 项首要清理资产 (共 {format_size(self.cleanup_review_widget.checked_bytes)})"
+            )
+            return
+
         table = self.get_active_table()
         if not table or table.source_model.rowCount() == 0:
             if not self.current_scan_result or (
@@ -1536,73 +1543,6 @@ class HomeView(QWidget):
                 self, "智能推荐",
                 "当前列表中未发现可安全释放的推荐项（或推荐项已被勾选）。\n可切换至「🔄 重复资产明细」或「🗑️ 可释放资产明细」查看推荐资产。"
             )
-
-    def on_ai_recommend_done(self, recommended_items: List[Any]):
-        self.btn_select_rec.setEnabled(True)
-        self.phase_label.setText("AI 智能分析完成")
-        if getattr(self, "ai_task_id", None):
-            global_task_manager.set_task_status(self.ai_task_id, TaskStatus.COMPLETED)
-            self.ai_task_id = None
-        if recommended_items:
-            # Normalize to list of dicts if they are strings (legacy fallback)
-            if isinstance(recommended_items[0], str):
-                recommended_items = [{"path": p, "risk_level": "未知", "confidence": 1.0, "reason": "遗留格式"} for p in recommended_items]
-                
-            # Filter strict rules
-            safe_items = []
-            unsafe_count = 0
-            risk_stats = {"低风险": 0, "中风险": 0, "高风险": 0, "未知": 0}
-            reasons = {}
-            
-            for item in recommended_items:
-                risk = item.get("risk_level", "未知")
-                if "低" in risk: risk_stats["低风险"] += 1
-                elif "中" in risk: risk_stats["中风险"] += 1
-                elif "高" in risk: risk_stats["高风险"] += 1
-                else: risk_stats["未知"] += 1
-                
-                conf = float(item.get("confidence", 0.0))
-                path = item.get("path", "").lower()
-                
-                is_system = any(sys_dir in path for sys_dir in ["windows", "program files", "programdata", "appdata", "system32"])
-                
-                reject_reason = []
-                if "低风险" not in risk: reject_reason.append(f"非低风险({risk})")
-                if conf < 0.75: reject_reason.append(f"置信度低({conf})")
-                if is_system: reject_reason.append("涉及系统敏感目录")
-                
-                if not reject_reason:
-                    safe_items.append(item)
-                else:
-                    unsafe_count += 1
-                    r = " | ".join(reject_reason)
-                    reasons[r] = reasons.get(r, 0) + 1
-                    
-            safe_paths = [i["path"] for i in safe_items]
-            
-            self.global_detail_table.select_ai_recommended_paths(safe_paths)
-            self.duplicate_table.select_ai_recommended_paths(safe_paths)
-            self.releasable_table.select_ai_recommended_paths(safe_paths)
-            self.top100_table.select_ai_recommended_paths(safe_paths)
-            
-            msg = f"大模型智能甄别已完成！\\n\\n"
-            msg += f"✅ 自动勾选 (安全/低风险): {len(safe_paths)} 项\\n"
-            msg += f"⏸️ 拦截不选 (中高风险/系统): {unsafe_count} 项\\n"
-            msg += f"📊 风险分布: 低 {risk_stats['低风险']} | 中 {risk_stats['中风险']} | 高 {risk_stats['高风险']} | 未知 {risk_stats['未知']}\\n"
-            if reasons:
-                msg += f"\\n未自动勾选的主要原因:\\n"
-                for r, c in list(reasons.items())[:3]:
-                    msg += f" - {r}: {c} 项\\n"
-                    
-            msg += "\\n(注: 未执行任何删除/归档，您可继续在列表中修改勾选)"
-            QMessageBox.information(self, "AI 推荐就绪与拦截报告", msg)
-        else:
-            self.global_detail_table.select_recommended_only()
-            self.duplicate_table.select_recommended_only()
-            self.releasable_table.select_recommended_only()
-            self.top100_table.select_recommended_only()
-            QMessageBox.information(self, "智能推荐", "已根据本地安全启发式规则完成推荐勾选！")
-
 
     def trigger_ai_auto_process(self):
         """AI 自动处理：读取深度分析报告，让大模型根据报告建议生成执行清单"""
@@ -1638,32 +1578,13 @@ class HomeView(QWidget):
             
         dest_root = self.archive_input.text().strip() or "D:/归档备份"
 
-        # 核心直通优化：若当前已有 AI 执行清单，直接本地秒开预览对话框，杜绝二次大模型调用
         existing_plan = self.current_scan_result.get("ai_execution_plan")
         if existing_plan:
-            from app.core.ai_service import AIService
             classified_results = AIService.convert_execution_plan_to_groups(existing_plan, dest_root)
             for g in classified_results:
                 g["report_id"] = report_id
                 g["task_id"] = scan_id
-
-            dlg = OrganizePreviewDialog(
-                classification_items=classified_results,
-                destination_root=dest_root,
-                parent=self
-            )
-            if dlg.exec():
-                summary = getattr(dlg, 'last_summary', {})
-                processed_paths = [
-                    item["original_path"] 
-                    for item in summary.get("items", []) 
-                    if "original_path" in item
-                ]
-                if processed_paths:
-                    self.global_detail_table.remove_paths(processed_paths)
-                    self.duplicate_table.remove_paths(processed_paths)
-                    self.releasable_table.remove_paths(processed_paths)
-                    self.top100_table.remove_paths(processed_paths)
+            self._open_organize_preview(classified_results, dest_root)
             return
 
         self.btn_ai_auto.setEnabled(False)
@@ -1671,35 +1592,17 @@ class HomeView(QWidget):
 
         self.ai_worker = AIWorker("process_report", {"report_path": str(export_path), "report_id": report_id, "scan_id": scan_id, "dest_root": dest_root})
         self.ai_task_id = global_task_manager.create_task("AI 提取执行计划", TaskType.AI_ANALYSIS, self.ai_worker).task_id
-        
+
         def on_process_report_done(classified_results):
-            # 注入报告关联信息
             for g in classified_results:
                 g["report_id"] = report_id
                 g["task_id"] = scan_id
-                
             self.btn_ai_auto.setEnabled(True)
             self.phase_label.setText("AI 智能规划已就绪")
             if getattr(self, "ai_task_id", None):
                 global_task_manager.set_task_status(self.ai_task_id, TaskStatus.COMPLETED)
                 self.ai_task_id = None
-            dlg = OrganizePreviewDialog(
-                classification_items=classified_results,
-                destination_root=dest_root,
-                parent=self
-            )
-            if dlg.exec():
-                summary = getattr(dlg, 'last_summary', {})
-                processed_paths = [
-                    item["original_path"] 
-                    for item in summary.get("items", []) 
-                    if "original_path" in item
-                ]
-                if processed_paths:
-                    self.global_detail_table.remove_paths(processed_paths)
-                    self.duplicate_table.remove_paths(processed_paths)
-                    self.releasable_table.remove_paths(processed_paths)
-                    self.top100_table.remove_paths(processed_paths)
+            self._open_organize_preview(classified_results, dest_root)
 
         def on_process_failed(err):
             self.btn_ai_auto.setEnabled(True)
@@ -1726,10 +1629,22 @@ class HomeView(QWidget):
             self.tabs.setTabText(report_idx, "📑 AI 深度分析报告预览 (分析中...)")
             self.tabs.setCurrentIndex(report_idx)
 
-        # Check AI config
+        # Check AI config — 未配置 AI API 时无缝使用升级版离线规则三档兜底报告（参考 Purrge 离线体验）
         llm_cfg = app_config.get("llm", default={})
         if not (llm_cfg.get("api_key") and llm_cfg.get("base_url") and llm_cfg.get("model")):
-            self.report_text_edit.setPlainText("⚠️ AI 不可用\n\n大模型未正确配置，无法自动生成深度分析报告。\n请在设置中配置 API Key 后，点击上方“重新生成 AI 深度分析报告”进行重试。")
+            fallback_md = AIService._generate_fallback_report(self.current_scan_result)
+            offline_notice = (
+                "> 🛡️ **离线规则引擎兜底模式（未配置 AI API）**\n"
+                "> 当前已使用内置 26+ Windows 离线规则知识库完成三档治理评估（首要清理 / 需你决定 / 受保护保留）。\n"
+                "> 前往左侧 **「⚙️ 设置」** 配置 OpenAI 兼容 API Key 即可解锁 **BFS 逐层 AI 协同合集裁决**。\n\n"
+            )
+            self.report_text_edit.setPlainText(offline_notice + fallback_md)
+            exec_plan = AIService._generate_fallback_execution_plan(self.current_scan_result)
+            if exec_plan:
+                self.current_scan_result["ai_execution_plan"] = exec_plan
+                self._apply_plan_to_all_tables(exec_plan)
+            if report_idx >= 0:
+                self.tabs.setTabText(report_idx, "📑 离线规则治理报告 (未配置 AI)")
             return
 
         self.gen_ai_report_btn.setEnabled(False)
@@ -1794,10 +1709,7 @@ class HomeView(QWidget):
 
         if exec_plan:
             self.current_scan_result["ai_execution_plan"] = exec_plan
-            g_hits = self.global_detail_table.apply_ai_execution_plan(exec_plan)
-            d_hits = self.duplicate_table.apply_ai_execution_plan(exec_plan)
-            r_hits = self.releasable_table.apply_ai_execution_plan(exec_plan)
-            t_hits = self.top100_table.apply_ai_execution_plan(exec_plan)
+            g_hits, r_hits = self._apply_plan_to_all_tables(exec_plan)
             app_logger.info(f"[HomeView] 成功将 AI 创作清单 ({len(exec_plan)} 项) 直灌全域表格 (全局命中 {g_hits}, 可释放命中 {r_hits})")
         
         from app.core.events import event_bus
@@ -1862,10 +1774,7 @@ class HomeView(QWidget):
             exec_plan = AIService.parse_markdown_table_to_execution_plan(fallback_md) or AIService._generate_fallback_execution_plan(self.current_scan_result)
             if exec_plan:
                 self.current_scan_result["ai_execution_plan"] = exec_plan
-                self.global_detail_table.apply_ai_execution_plan(exec_plan)
-                self.duplicate_table.apply_ai_execution_plan(exec_plan)
-                self.releasable_table.apply_ai_execution_plan(exec_plan)
-                self.top100_table.apply_ai_execution_plan(exec_plan)
+                self._apply_plan_to_all_tables(exec_plan)
             self.ai_decision_banner.hide()
             report_idx = self.tabs.indexOf(self.report_widget)
             if report_idx >= 0:
@@ -1882,34 +1791,9 @@ class HomeView(QWidget):
             self.tab_states[1] = True
             self.on_tab_changed(1)
 
-    def navigate_to_organizer_page(self):
-        """跳转至文件整理页面，复用现有 OrganizerView，切忌重写脚本"""
-        target_dir = ""
-        if self.current_scan_result and self.current_scan_result.get("target_paths"):
-            paths = self.current_scan_result.get("target_paths", [])
-            if paths:
-                target_dir = paths[0]
-        if not target_dir:
-            targets = self.get_selected_targets()
-            if targets:
-                target_dir = targets[0]
-
-        self.navigate_to_organizer.emit(target_dir)
-
-        # 遍历父级寻找 switch_view 兜底
-        p = self.parent()
-        while p:
-            if hasattr(p, "switch_view"):
-                if hasattr(p, "organizer_view") and target_dir and os.path.exists(target_dir):
-                    p.organizer_view.dir_input.setText(target_dir)
-                p.switch_view(1)
-                break
-            p = p.parent()
-
     def execute_archive_selected_async(self):
         """一键快速归档当前勾选资产 (完全在后台 Worker 中执行，杜绝主线程卡死)"""
-        table = self.get_active_table()
-        checked_paths = table.get_checked_paths()
+        checked_paths = self._get_selected_action_paths()
         if not checked_paths:
             QMessageBox.warning(self, "提示", "您尚未勾选任何需要归档的文件！")
             return
@@ -2011,13 +1895,8 @@ class HomeView(QWidget):
             )
             self.archive_task_id = None
         
-        # 从四张表格中同步安全移除
         migrated = [item["original_path"] for item in summary.get("items", []) if "original_path" in item]
-        if migrated:
-            self.global_detail_table.remove_paths(migrated)
-            self.duplicate_table.remove_paths(migrated)
-            self.releasable_table.remove_paths(migrated)
-            self.top100_table.remove_paths(migrated)
+        self._remove_paths_from_all_views(migrated, sync_scan_result=True)
 
         msg = (
             f"后台归档执行完成！\n"
@@ -2033,15 +1912,21 @@ class HomeView(QWidget):
                 subprocess.Popen(f'explorer.exe "{os.path.normpath(dest)}"')
 
     def execute_cleanup_selected(self):
-        table = self.get_active_table()
-        checked_paths = table.get_checked_paths()
+        checked_paths = self._get_selected_action_paths()
         if not checked_paths:
             QMessageBox.warning(self, "提示", "您尚未勾选任何需要清理的文件或实体！")
+            return
+        self.execute_cleanup_paths(checked_paths)
+
+    def execute_cleanup_paths(self, target_paths: List[str]):
+        """安全清理指定路径列表（审查页底部按钮与概览「上次扫描的大头」删除按钮统一入口）"""
+        if not target_paths:
+            QMessageBox.warning(self, "提示", "您尚未选择任何需要清理的文件或实体！")
             return
 
         reply = QMessageBox.question(
             self, "确认清理",
-            f"您已选择清理 {len(checked_paths)} 个资产项。\n\n"
+            f"您已选择清理 {len(target_paths)} 个资产项。\n\n"
             f"点击「Yes」移入回收站（可撤销恢复）\n"
             f"点击「No」执行永久彻底删除（不可撤销）\n"
             f"点击「Cancel」取消本次操作",
@@ -2053,7 +1938,7 @@ class HomeView(QWidget):
             
         to_recycle = (reply == QMessageBox.Yes)
         
-        self.del_worker = DeleteWorker(checked_paths, to_recycle_bin=to_recycle)
+        self.del_worker = DeleteWorker(target_paths, to_recycle_bin=to_recycle)
         
         self.btn_cleanup.setEnabled(False)
         self.phase_label.setText("🗑️ 正在后台清理文件...")
@@ -2061,11 +1946,10 @@ class HomeView(QWidget):
         def on_del_finished(ok, summary):
             self.btn_cleanup.setEnabled(True)
             self.phase_label.setText("✅ 清理任务已完成")
-            self.global_detail_table.remove_paths(checked_paths)
-            self.duplicate_table.remove_paths(checked_paths)
-            self.releasable_table.remove_paths(checked_paths)
-            self.top100_table.remove_paths(checked_paths)
-            QMessageBox.information(self, "清理完成", f"已成功清理 {summary['success_count']} 个资产项！")
+            self._remove_paths_from_all_views(target_paths)
+            err_cnt = summary.get("failed_count", 0)
+            extra = f"\n（安全拦截/跳过 {err_cnt} 项受保护或异常资产）" if err_cnt > 0 else ""
+            QMessageBox.information(self, "清理完成", f"已成功清理 {summary['success_count']} 个资产项！{extra}")
             
         self.del_worker.finished_signal.connect(on_del_finished)
         self.del_worker.start()

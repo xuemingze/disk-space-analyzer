@@ -94,7 +94,7 @@ def handle_organize(args):
         subpath = g.get("recommended_subpath") or ""
         f_count = g.get("file_count", len(g.get("sub_items", [])))
         sz = format_size(g.get("total_size", 0))
-        is_coll = g.get("collective_info", {}).get("is_collective", False)
+        is_coll = (g.get("collective_info") or {}).get("is_collective", False)
         coll_flag = "📦 [原子实体集体]" if is_coll else "📄 [独立单项]"
         print(f"#{idx:02d} {coll_flag} {g_name} ({f_count} 文件, {sz})")
         print(f"     分类: [{cat}] -> 推荐子路径: {subpath}")

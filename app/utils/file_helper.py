@@ -146,14 +146,49 @@ INSTALLER_PATTERN = re.compile(r'(setup|installer|install|安装包|_setup|-setu
 CONFLICT_PATTERN = re.compile(r'(\.sync-conflict-|\s*-\s*副本|_\s*副本|\(\d+\)|_copy)', re.IGNORECASE)
 
 
-def get_heuristic_redundant_tag(file_path: str, file_name: Optional[str] = None, file_size: int = 0) -> Optional[Tuple[str, str, bool]]:
+def get_heuristic_redundant_tag(
+    file_path: str,
+    file_name: Optional[str] = None,
+    file_size: int = 0,
+    running_procs: Optional[set] = None,
+) -> Optional[Tuple[str, str, bool]]:
     """启发式分析文件是否属于高冗余/可清理推荐文件，返回 (标签, 理由, 是否推荐治理)"""
     if is_system_critical_path(file_path):
         return None
-    
+
+    from app.core.offline_rules import (
+        is_protected_user_or_system_path,
+        match_offline_cache_rule,
+        get_running_processes,
+        get_last_used_timestamp,
+        calc_days_since_used,
+    )
+
+    # 双向保护拦截：高敏凭据 / AI模型权重 / 剪辑草稿 / 浏览器登录库 / Docker WSL 绝不标为冗余
+    if is_protected_user_or_system_path(file_path):
+        return None
+
     path_lower = file_path.lower()
     name = file_name or Path(file_path).name
     ext = Path(name).suffix.lower()
+
+    # 0. 优先匹配 Windows 离线缓存规则知识库（26+ 高频规则，附人话影响说明与运行中进程提醒）
+    matched_rule = match_offline_cache_rule(file_path)
+    if matched_rule and matched_rule.get("id") != "user-temp":
+        tier = matched_rule.get("tier", "optional")
+        if tier == "keep":
+            return None
+        procs = running_procs if running_procs is not None else get_running_processes()
+        active_apps = [
+            app_exe for app_exe in matched_rule.get("apps", [])
+            if app_exe.lower() in procs or app_exe.lower().removesuffix(".exe") in procs
+        ]
+        desc = f"{matched_rule['name']}：{matched_rule['impact']}"
+        if active_apps:
+            desc += f"（⚠️ 检测到 {', '.join(active_apps)} 正在运行，建议先退出再清理）"
+        if tier == "primary":
+            return ("安全可清理", desc, True)
+        return ("需你决定 (依赖缓存)", desc, False)
 
     # 1. 同步冲突与带编号的冗余副本 (如 .sync-conflict-xxx, 集团、循环电脑(1).xls)
     if CONFLICT_PATTERN.search(name):
@@ -162,7 +197,9 @@ def get_heuristic_redundant_tag(file_path: str, file_name: Optional[str] = None,
     # 2. 软件独立安装包与安装程序残留 (如 SteamSetup.exe, windowscleaner...setup.exe, Everything-Setup.exe)
     if ext in {".exe", ".msi", ".pkg", ".dmg", ".deb", ".rpm"}:
         if INSTALLER_PATTERN.search(name) or ext == ".msi":
-            return ("软件安装程序", "检测为独立软件离线安装程序或安装引导包，软件安装后该安装包可归档或清理", True)
+            days_idle = calc_days_since_used(get_last_used_timestamp(file_path))
+            idle_suffix = f"（已闲置 {days_idle} 天）" if (days_idle is not None and days_idle >= 30) else ""
+            return ("软件安装程序", f"检测为独立软件离线安装程序或安装引导包，软件安装后该安装包可归档或清理{idle_suffix}", True)
 
     # 3. 冗余归档包与已解压镜像
     if ext in {".zip", ".rar", ".7z", ".tar", ".gz", ".bz2", ".xz"}:
@@ -183,7 +220,9 @@ def get_heuristic_redundant_tag(file_path: str, file_name: Optional[str] = None,
         except Exception:
             pass
         if "appdata" in path_lower or "users" in path_lower or file_size > 50 * 1024 * 1024:
-            return ("冗余归档包", "大型历史压缩归档包，建议确认后移入长期冷备份", False)
+            days_idle = calc_days_since_used(get_last_used_timestamp(file_path))
+            idle_suffix = f"（已闲置 {days_idle} 天）" if (days_idle is not None and days_idle >= 30) else ""
+            return ("冗余归档包", f"大型历史压缩归档包，建议确认后移入长期冷备份{idle_suffix}", False)
 
     # 4. 路径特征匹配 (系统临时目录、开发包缓存等)
     for pattern, desc in KNOWN_REDUNDANT_PATTERNS:

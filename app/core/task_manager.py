@@ -136,6 +136,7 @@ class TaskManager(QObject):
         super().__init__()
         self._tasks: Dict[str, TaskItem] = {}
         self._task_lock = threading.Lock()
+        self._last_progress_emit: Dict[str, float] = {}
         self._initialized = True
         self._HISTORY_FILE.parent.mkdir(parents=True, exist_ok=True)
         self._load_history()
@@ -207,14 +208,29 @@ class TaskManager(QObject):
             if item.status in (TaskStatus.CREATED, TaskStatus.QUEUED):
                 item.status = TaskStatus.RUNNING
 
-        self.task_updated.emit(item)
+            now_t = time.time()
+            last_emit = self._last_progress_emit.get(task_id, 0.0)
+            should_emit_update = (
+                phase_changed_log is not None
+                or (now_t - last_emit) >= 0.18
+                or item.progress_percent >= 100.0
+            )
+            if should_emit_update:
+                self._last_progress_emit[task_id] = now_t
+
+        if should_emit_update:
+            self.task_updated.emit(item)
         if phase_changed_log:
             self.task_log_appended.emit(task_id, phase_changed_log, "info")
 
     def append_log(self, task_id: str, message: str, level: str = "info"):
         with self._task_lock:
             item = self._tasks.get(task_id)
-            if item: item.add_log(message, level)
+            if item:
+                item.add_log(message, level)
+                # 防止超大磁盘扫描日志无限膨胀拖慢历史持久化与内存
+                if len(item.logs) > 500:
+                    item.logs = item.logs[:50] + item.logs[-450:]
         self.task_log_appended.emit(task_id, message, level)
 
     def set_task_status(self, task_id: str, status: TaskStatus, error_msg: str = None):

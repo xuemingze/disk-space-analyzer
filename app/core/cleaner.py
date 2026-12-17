@@ -11,6 +11,11 @@ import send2trash
 from PySide6.QtCore import QThread, Signal
 
 from app.utils.file_helper import is_system_critical_path, format_size
+from app.core.offline_rules import (
+    is_protected_user_or_system_path,
+    compute_tree_fingerprint,
+    same_tree_fingerprint,
+)
 from app.utils.logger import app_logger
 
 ARCHIVE_MANIFEST_DIR = Path.home() / ".disk_space_analyzer" / "archive_manifests"
@@ -153,11 +158,11 @@ class ArchiveWorker(QThread):
                 self.file_processed_signal.emit(fpath, "", False, "文件不存在，已跳过")
                 continue
 
-            # 安全拦截系统目录
-            if is_system_critical_path(fpath):
+            # 安全拦截系统核心目录与高敏个人保护目录（凭据 / AI模型权重 / 剪辑草稿 / Docker WSL）
+            if is_system_critical_path(fpath) or is_protected_user_or_system_path(fpath):
                 summary["failed_count"] += 1
-                summary["errors"].append({"path": fpath, "error": "安全拦截：禁止移动 Windows 核心受保护系统文件"})
-                self.log_signal.emit(f"❌ 安全拦截：禁止归档核心系统目录: {fpath}", "error")
+                summary["errors"].append({"path": fpath, "error": "安全拦截：禁止移动系统核心或受保护个人高敏目录"})
+                self.log_signal.emit(f"❌ 安全拦截：禁止归档受保护目录: {fpath}", "error")
                 self.file_processed_signal.emit(fpath, "", False, "安全拦截")
                 continue
 
@@ -322,14 +327,21 @@ class ArchiveWorker(QThread):
 
 
 class DeleteWorker(QThread):
-    """异步后台安全删除/回收站引擎"""
+    """异步后台安全删除/回收站引擎（支持双向保护拦截与非缓存目录删前内容指纹防变更校验）"""
     progress_signal = Signal(object, object)      # (已删除数, 总数)
     finished_signal = Signal(bool, dict)
 
-    def __init__(self, file_paths: List[str], to_recycle_bin: bool = True, parent=None):
+    def __init__(
+        self,
+        file_paths: List[str],
+        to_recycle_bin: bool = True,
+        expected_fingerprints: Optional[Dict[str, Any]] = None,
+        parent=None,
+    ):
         super().__init__(parent)
         self.file_paths = file_paths
         self.to_recycle_bin = to_recycle_bin
+        self.expected_fingerprints = expected_fingerprints or {}
         self._is_canceled = False
 
     def cancel(self):
@@ -339,6 +351,7 @@ class DeleteWorker(QThread):
         summary = {
             "success_count": 0,
             "failed_count": 0,
+            "skipped_changed_count": 0,
             "freed_bytes": 0,
             "errors": []
         }
@@ -352,10 +365,23 @@ class DeleteWorker(QThread):
             if not os.path.exists(fpath):
                 continue
 
-            if is_system_critical_path(fpath):
+            if is_system_critical_path(fpath) or is_protected_user_or_system_path(fpath):
                 summary["failed_count"] += 1
-                summary["errors"].append({"path": fpath, "error": "安全拦截：禁止删除受保护系统核心文件"})
+                summary["errors"].append({"path": fpath, "error": "安全拦截：禁止删除系统核心或受保护高敏个人文件"})
                 continue
+
+            # 借鉴 Purrge 删前复核：若调用方提供了扫描期目录内容指纹，删除前核对是否发生新改动
+            if fpath in self.expected_fingerprints and os.path.isdir(fpath) and not os.path.islink(fpath):
+                expected_fp = self.expected_fingerprints[fpath]
+                current_fp = compute_tree_fingerprint(fpath, time_limit=10.0)
+                if expected_fp is None or current_fp is None or not same_tree_fingerprint(expected_fp, current_fp):
+                    summary["skipped_changed_count"] += 1
+                    summary["failed_count"] += 1
+                    summary["errors"].append({
+                        "path": fpath,
+                        "error": "安全跳过：扫描之后该目录内容发生过新改动，请重新扫描确认后再清理",
+                    })
+                    continue
 
             try:
                 file_size = os.path.getsize(fpath) if os.path.isfile(fpath) else 0

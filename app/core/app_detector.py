@@ -18,241 +18,69 @@ from app.core.domain_models import (
     KnowledgeProvenance, MasterConflictResolver, MorphologyType
 )
 
-# 已知软件、工具链及生态的特征规则库
-KNOWN_APP_PATTERNS = [
-    # 1. Node.js & 前端工具链
-    {
-        "app_name": "Node.js / npm",
-        "category": "开发工具链/Node.js-npm",
-        "patterns": [r"\.npm", r"\npm-cache", r"\npm", r"\AppData\Roaming\npm", r"\AppData\Local\npm-cache"],
-        "marker_files": ["package.json", "npm-shrinkwrap.json", ".npmrc", "package-lock.json"],
-        "default_risk": "低风险",
-        "is_cache": True,
-        "rationale_template": "命中 Node.js/npm 模块或包管理器缓存特征目录"
-    },
-    {
-        "app_name": "pnpm / Yarn",
-        "category": "开发工具链/pnpm-Yarn",
-        "patterns": [r"\pnpm", r"\pnpm-store", r"\pnpm-cache", r"\.yarn", r"\yarn-cache", r"\yarn"],
-        "marker_files": ["pnpm-lock.yaml", "yarn.lock", ".yarnrc"],
-        "default_risk": "低风险",
-        "is_cache": True,
-        "rationale_template": "命中 pnpm/Yarn 依赖包全局存储或缓存目录"
-    },
-    {
-        "app_name": "Node.js 依赖库 (node_modules)",
-        "category": "开发工具链/node_modules",
-        "patterns": [r"\node_modules"],
-        "marker_files": ["package.json"],
-        "default_risk": "低风险",
-        "is_cache": True,
-        "rationale_template": "命中项目级 node_modules 第三方依赖库"
-    },
-    
+# 已知软件、工具链及生态的特征规则库（紧凑元组表展开为标准字典结构）
+_KNOWN_APP_SPECS = (
+    # (app_name, category, patterns, marker_files, default_risk, is_cache, rationale_template)
+    # 1. Node.js & 前端工具链（注意：AppData\Roaming\npm 存放全局 CLI 安装程序，绝不是可随意清空的下载缓存！）
+    ("Node.js / npm 缓存", "开发工具链/Node.js-npm", [r"\.npm", r"\npm-cache", r"\AppData\Local\npm-cache", r"\npm-cache\_cacache", r"\npm-cache\_npx"], ["package.json", "npm-shrinkwrap.json", ".npmrc", "package-lock.json"], "低风险", True, "命中 Node.js/npm 下载缓存目录"),
+    ("pnpm / Yarn", "开发工具链/pnpm-Yarn", [r"\pnpm", r"\pnpm-store", r"\pnpm-cache", r"\.yarn", r"\yarn-cache", r"\yarn"], ["pnpm-lock.yaml", "yarn.lock", ".yarnrc"], "低风险", True, "命中 pnpm/Yarn 依赖包全局存储或缓存目录"),
+    ("Node.js 依赖库 (node_modules)", "开发工具链/node_modules", [r"\node_modules"], ["package.json"], "低风险", True, "命中项目级 node_modules 第三方依赖库"),
     # 2. Python 生态与虚拟环境
-    {
-        "app_name": "Python / pip / 虚拟环境",
-        "category": "开发工具链/Python环境与缓存",
-        "patterns": [
-            r"\pip\cache", r"\.pip", r"\.virtualenvs", r"\.venv", r"\__pycache__", 
-            r"\site-packages", r"\.conda", r"\miniconda", r"\anaconda"
-        ],
-        "marker_files": ["requirements.txt", "pyproject.toml", "Pipfile", "environment.yml", "setup.py"],
-        "default_risk": "低风险",
-        "is_cache": True,
-        "rationale_template": "命中 Python pip 包缓存、字节码缓存或虚拟环境目录"
-    },
-
+    ("Python / pip / 虚拟环境", "开发工具链/Python环境与缓存", [r"\pip\cache", r"\.pip", r"\.virtualenvs", r"\.venv", r"\__pycache__", r"\site-packages", r"\.conda", r"\miniconda", r"\anaconda"], ["requirements.txt", "pyproject.toml", "Pipfile", "environment.yml", "setup.py"], "低风险", True, "命中 Python pip 包缓存、字节码缓存或虚拟环境目录"),
     # 3. VS Code / 现代智能 IDE
-    {
-        "app_name": "Visual Studio Code",
-        "category": "IDE与编辑器/VSCode",
-        "patterns": [r"\.vscode", r"\Code\User\workspaceStorage", r"\Code\Cache", r"\Code\CachedData", r"\Code\Logs"],
-        "marker_files": ["extensions.json", "settings.json"],
-        "default_risk": "低风险",
-        "is_cache": True,
-        "rationale_template": "命中 VS Code 扩展、工作区存储或缓存目录"
-    },
-    {
-        "app_name": "Cursor / Windsurf / JetBrains",
-        "category": "IDE与编辑器/智能开发工具",
-        "patterns": [r"\.cursor", r"\.windsurf", r"\.idea", r"\.atomcode", r"\.codex"],
-        "marker_files": [],
-        "default_risk": "低风险",
-        "is_cache": True,
-        "rationale_template": "命中 AI IDE 或 JetBrains 工程配置与缓存"
-    },
+    ("Visual Studio Code", "IDE与编辑器/VSCode", [r"\.vscode", r"\Code\User\workspaceStorage", r"\Code\Cache", r"\Code\CachedData", r"\Code\Logs"], ["extensions.json", "settings.json"], "低风险", True, "命中 VS Code 扩展、工作区存储或缓存目录"),
+    ("Cursor / Windsurf / JetBrains", "IDE与编辑器/智能开发工具", [r"\.cursor", r"\.windsurf", r"\.idea", r"\.atomcode", r"\.codex"], [], "低风险", True, "命中 AI IDE 或 JetBrains 工程配置与缓存"),
+    # 4. Git / Docker
+    ("Git 版本控制", "代码版本管理/Git", [r"\.git", r"\.github", r"\.git-credential-cache"], ["config", "HEAD", ".gitignore"], "需人工确认", False, "包含核心 Git 版本仓库，建议人工核实后归档"),
+    ("Docker / 容器引擎", "虚拟化与容器/Docker", [r"\.docker", r"\docker\data", r"\wsl", r"\minikube"], ["daemon.json", "Dockerfile", "docker-compose.yml"], "需人工确认", False, "命中 Docker/WSL 镜像或容器运行配置"),
+    # 5. Rust / Java / Go 编译生态
+    ("Rust / Cargo", "开发工具链/Rust-Cargo", [r"\.cargo", r"\.rustup", r"\target\debug", r"\target\release"], ["Cargo.toml", "Cargo.lock"], "低风险", True, "命中 Rust Cargo 构建缓存或工具链"),
+    ("Java Maven / Gradle", "开发工具链/Java构建工具", [r"\.m2\repository", r"\.gradle\caches", r"\.gradle\wrapper"], ["pom.xml", "build.gradle", "settings.gradle"], "低风险", True, "命中 Maven/Gradle 本地依赖仓库或缓存"),
+    ("Go 工具链", "开发工具链/Go-Pkg", [r"\go\pkg\mod", r"\go\pkg\sumdb"], ["go.mod", "go.sum"], "低风险", True, "命中 Go 模块下载缓存"),
+    # 6. 社交与办公通讯
+    ("微信 (WeChat)", "通讯软件数据/微信", [r"\WeChat Files", r"\Tencent\WeChat", r"\Tencent\MicroMsg"], ["AccInfo.dat", "Msg", "FileStorage"], "需人工确认", False, "命中微信用户聊天记录、接收文件或缓存"),
+    ("腾讯 QQ / TIM", "通讯软件数据/QQ", [r"\Tencent\QQ", r"\Tencent\TIM", r"\QQPCMgr"], [], "需人工确认", False, "命中 QQ/TIM 用户数据或接收文件目录"),
+    ("钉钉 (DingTalk)", "办公协同软件/钉钉", [r"\DingDing", r"\DingTalk"], [], "需人工确认", False, "命中钉钉办公协同客户端缓存与文件"),
+    ("飞书 (Lark)", "办公协同软件/飞书", [r"\Lark", r"\Feishu"], [], "需人工确认", False, "命中飞书协同客户端运行数据"),
+    # 7. 浏览器 / 设计创作 / 系统缓存
+    ("Google Chrome / Edge 浏览器", "浏览器数据/Chrome-Edge", [r"\Google\Chrome\User Data", r"\Microsoft\Edge\User Data", r"\BraveSoftware"], ["Bookmarks", "Preferences", "History"], "需人工确认", False, "命中浏览器用户配置文件或扩展数据"),
+    ("Adobe 系列设计软件", "设计与创作/Adobe", [r"\Adobe\Photoshop", r"\Adobe\Premiere", r"\Adobe\Common", r"\Adobe\After Effects"], [], "中风险", False, "命中 Adobe 创意套件工程缓存或媒体暂存"),
+    ("Blender / 3D 渲染工具", "设计与创作/Blender", [r"\Blender Foundation\Blender"], [], "低风险", False, "命中 Blender 3D 建模配置与插件"),
+    ("系统与应用临时缓存", "系统临时与日志/Temp", [r"\AppData\Local\Temp", r"\Windows\Temp", r"\repair-backups", r"\.cache\codex-runtimes", r"\AppData\Local\uv\cache", r"\.cache\uv", r"\.cache\puppeteer", r"\.cache\ms-playwright", r"\.cache\huggingface", r"\.pytest_cache", r"\.mypy_cache", r"\.ruff_cache"], [], "低风险", True, "命中系统、浏览器运行时或开发工具链标准缓存目录"),
+)
 
-    # 4. Git 版本控制
+KNOWN_APP_PATTERNS = [
     {
-        "app_name": "Git 版本控制",
-        "category": "代码版本管理/Git",
-        "patterns": [r"\.git", r"\.github", r"\.git-credential-cache"],
-        "marker_files": ["config", "HEAD", ".gitignore"],
-        "default_risk": "需人工确认",
-        "is_cache": False,
-        "rationale_template": "包含核心 Git 版本仓库，建议人工核实后归档"
-    },
-
-    # 5. Docker & 容器虚拟化
-    {
-        "app_name": "Docker / 容器引擎",
-        "category": "虚拟化与容器/Docker",
-        "patterns": [r"\.docker", r"\docker\data", r"\wsl", r"\minikube"],
-        "marker_files": ["daemon.json", "Dockerfile", "docker-compose.yml"],
-        "default_risk": "需人工确认",
-        "is_cache": False,
-        "rationale_template": "命中 Docker/WSL 镜像或容器运行配置"
-    },
-
-    # 6. Rust / Go / Java 编译生态
-    {
-        "app_name": "Rust / Cargo",
-        "category": "开发工具链/Rust-Cargo",
-        "patterns": [r"\.cargo", r"\.rustup", r"\target\debug", r"\target\release"],
-        "marker_files": ["Cargo.toml", "Cargo.lock"],
-        "default_risk": "低风险",
-        "is_cache": True,
-        "rationale_template": "命中 Rust Cargo 构建缓存或工具链"
-    },
-    {
-        "app_name": "Java Maven / Gradle",
-        "category": "开发工具链/Java构建工具",
-        "patterns": [r"\.m2\repository", r"\.gradle\caches", r"\.gradle\wrapper"],
-        "marker_files": ["pom.xml", "build.gradle", "settings.gradle"],
-        "default_risk": "低风险",
-        "is_cache": True,
-        "rationale_template": "命中 Maven/Gradle 本地依赖仓库或缓存"
-    },
-    {
-        "app_name": "Go 工具链",
-        "category": "开发工具链/Go-Pkg",
-        "patterns": [r"\go\pkg\mod", r"\go\pkg\sumdb"],
-        "marker_files": ["go.mod", "go.sum"],
-        "default_risk": "低风险",
-        "is_cache": True,
-        "rationale_template": "命中 Go 模块下载缓存"
-    },
-
-    # 7. 社交与通讯软件
-    {
-        "app_name": "微信 (WeChat)",
-        "category": "通讯软件数据/微信",
-        "patterns": [r"\WeChat Files", r"\Tencent\WeChat", r"\Tencent\MicroMsg"],
-        "marker_files": ["AccInfo.dat", "Msg", "FileStorage"],
-        "default_risk": "需人工确认",
-        "is_cache": False,
-        "rationale_template": "命中微信用户聊天记录、接收文件或缓存"
-    },
-    {
-        "app_name": "腾讯 QQ / TIM",
-        "category": "通讯软件数据/QQ",
-        "patterns": [r"\Tencent\QQ", r"\Tencent\TIM", r"\QQPCMgr"],
-        "marker_files": [],
-        "default_risk": "需人工确认",
-        "is_cache": False,
-        "rationale_template": "命中 QQ/TIM 用户数据或接收文件目录"
-    },
-    {
-        "app_name": "钉钉 (DingTalk)",
-        "category": "办公协同软件/钉钉",
-        "patterns": [r"\DingDing", r"\DingTalk"],
-        "marker_files": [],
-        "default_risk": "需人工确认",
-        "is_cache": False,
-        "rationale_template": "命中钉钉办公协同客户端缓存与文件"
-    },
-    {
-        "app_name": "飞书 (Lark)",
-        "category": "办公协同软件/飞书",
-        "patterns": [r"\Lark", r"\Feishu"],
-        "marker_files": [],
-        "default_risk": "需人工确认",
-        "is_cache": False,
-        "rationale_template": "命中飞书协同客户端运行数据"
-    },
-
-    # 8. 浏览器应用
-    {
-        "app_name": "Google Chrome / Edge 浏览器",
-        "category": "浏览器数据/Chrome-Edge",
-        "patterns": [r"\Google\Chrome\User Data", r"\Microsoft\Edge\User Data", r"\BraveSoftware"],
-        "marker_files": ["Bookmarks", "Preferences", "History"],
-        "default_risk": "需人工确认",
-        "is_cache": False,
-        "rationale_template": "命中浏览器用户配置文件或扩展数据"
-    },
-
-    # 9. 设计与多媒体应用
-    {
-        "app_name": "Adobe 系列设计软件",
-        "category": "设计与创作/Adobe",
-        "patterns": [r"\Adobe\Photoshop", r"\Adobe\Premiere", r"\Adobe\Common", r"\Adobe\After Effects"],
-        "marker_files": [],
-        "default_risk": "中风险",
-        "is_cache": False,
-        "rationale_template": "命中 Adobe 创意套件工程缓存或媒体暂存"
-    },
-    {
-        "app_name": "Blender / 3D 渲染工具",
-        "category": "设计与创作/Blender",
-        "patterns": [r"\Blender Foundation\Blender"],
-        "marker_files": [],
-        "default_risk": "低风险",
-        "is_cache": False,
-        "rationale_template": "命中 Blender 3D 建模配置与插件"
-    },
-
-    # 10. 系统级临时与日志及现代开发缓存
-    {
-        "app_name": "系统与应用临时缓存",
-        "category": "系统临时与日志/Temp",
-        "patterns": [
-            r"\AppData\Local\Temp", r"\Windows\Temp", r"\repair-backups", r"\.cache\codex-runtimes",
-            r"\AppData\Local\uv\cache", r"\.cache\uv", r"\.cache\puppeteer",
-            r"\.cache\ms-playwright", r"\.cache\huggingface",
-            r"\.pytest_cache", r"\.mypy_cache", r"\.ruff_cache"
-        ],
-        "marker_files": [],
-        "default_risk": "低风险",
-        "is_cache": True,
-        "rationale_template": "命中系统、浏览器运行时或开发工具链标准缓存目录"
+        "app_name": name, "category": cat, "patterns": pats, "marker_files": markers,
+        "default_risk": risk, "is_cache": is_cache, "rationale_template": rat,
     }
+    for name, cat, pats, markers, risk, is_cache, rat in _KNOWN_APP_SPECS
 ]
 
 
 def _extract_pe_version_info(exe_path: str) -> Tuple[str, str]:
     """提取 Windows PE 可执行文件的 ProductName 和 FileDescription（外显软件铭牌信息）。"""
-    prod_name = ""
-    file_desc = ""
+    vals = {"ProductName": "", "FileDescription": ""}
     try:
         import win32api
-        trans = win32api.GetFileVersionInfo(exe_path, "\\VarFileInfo\\Translation")
-        if trans:
-            for lang, codepage in trans:
-                str_path = f"\\StringFileInfo\\{lang:04x}{codepage:04x}\\"
-                try:
-                    p = win32api.GetFileVersionInfo(exe_path, str_path + "ProductName")
-                    if p and not prod_name:
-                        prod_name = str(p).strip()
-                except Exception:
-                    pass
-                try:
-                    d = win32api.GetFileVersionInfo(exe_path, str_path + "FileDescription")
-                    if d and not file_desc:
-                        file_desc = str(d).strip()
-                except Exception:
-                    pass
-                if prod_name or file_desc:
-                    break
+        for lang, codepage in (win32api.GetFileVersionInfo(exe_path, "\\VarFileInfo\\Translation") or ()):
+            prefix = f"\\StringFileInfo\\{lang:04x}{codepage:04x}\\"
+            for field in ("ProductName", "FileDescription"):
+                if not vals[field]:
+                    try:
+                        v = win32api.GetFileVersionInfo(exe_path, prefix + field)
+                        if v:
+                            vals[field] = str(v).strip()
+                    except Exception:
+                        pass
+            if vals["ProductName"] or vals["FileDescription"]:
+                break
     except Exception:
         pass
-
-    if prod_name:
-        prod_name = re.sub(r'[^\w\s\-.\(\)]', '', prod_name).strip()
-    if file_desc:
-        file_desc = re.sub(r'[^\w\s\-.\(\)]', '', file_desc).strip()
-    return prod_name, file_desc
+    return (
+        re.sub(r'[^\w\s\-.\(\)]', '', vals["ProductName"]).strip(),
+        re.sub(r'[^\w\s\-.\(\)]', '', vals["FileDescription"]).strip(),
+    )
 
 
 # 广义分类容器特征词典（大抽屉 / 顶层分类大区）
@@ -410,6 +238,46 @@ class AppDetector:
             cache[norm_dir] = res
         return res
 
+    @staticmethod
+    def _make_collective(
+        dname: str,
+        collective_type: str,
+        software_name: str,
+        signature_type: str,
+        suggested_category: str,
+        recommended_subpath: str,
+        reason: str,
+        *,
+        primary_executable: str = "",
+        product_title: Optional[str] = None,
+        manifest_project_name: Optional[str] = None,
+        confidence: float = 0.95,
+        risk_level: Optional[str] = "需人工确认",
+        require_confirmation: Optional[bool] = True,
+        extra: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        res: Dict[str, Any] = {
+            "is_collective": True,
+            "collective_type": collective_type,
+            "software_name": software_name,
+            "directory_name": dname,
+            "primary_executable": primary_executable,
+            "product_title": dname if product_title is None else product_title,
+            "manifest_project_name": dname if manifest_project_name is None else manifest_project_name,
+            "signature_type": signature_type,
+            "suggested_category": suggested_category,
+            "recommended_subpath": recommended_subpath,
+            "reason": reason,
+            "confidence": confidence,
+        }
+        if risk_level is not None:
+            res["risk_level"] = risk_level
+        if require_confirmation is not None:
+            res["require_confirmation"] = require_confirmation
+        if extra:
+            res.update(extra)
+        return res
+
     @classmethod
     def _do_detect_directory_collective(cls, norm_dir: str) -> Optional[Dict[str, Any]]:
         try:
@@ -417,15 +285,7 @@ class AppDetector:
         except Exception:
             return None
 
-        if not os.path.isdir(norm_dir):
-            return None
-
-        # 0. 驱动器盘符根目录保护 (如 C:\, D:\)，绝不可作为单个软件/实体
-        if len(p.parts) <= 1:
-            return None
-
-        # 0.1 保护系统核心受保护路径
-        if is_system_critical_path(str(p)):
+        if not os.path.isdir(norm_dir) or len(p.parts) <= 1 or is_system_critical_path(str(p)):
             return None
 
         dname = p.name
@@ -436,57 +296,43 @@ class AppDetector:
             from app.core.registry_detector import RegistryAppDetector
             matched_app, is_root = RegistryAppDetector.match_app_by_path(str(p))
             if matched_app and is_root:
-                col_type = "用户自定义集体" if matched_app.source == "custom" else "已安装应用"
-                reason_str = (
-                    f"用户自定义沉淀集合 [{matched_app.name}]，原子保全封印"
-                    if matched_app.source == "custom"
-                    else f"Windows 注册表权威收录软件 [{matched_app.name}]，整包封印"
+                is_custom = matched_app.source == "custom"
+                return cls._make_collective(
+                    dname,
+                    "用户自定义集体" if is_custom else "已安装应用",
+                    matched_app.name,
+                    "Custom User Collective" if is_custom else "Windows Installed Software",
+                    "软件安装与程序 (Apps & Installers)",
+                    f"应用软件/{matched_app.name}",
+                    f"用户自定义沉淀集合 [{matched_app.name}]，原子保全封印" if is_custom else f"Windows 注册表权威收录软件 [{matched_app.name}]，整包封印",
+                    product_title=matched_app.name,
+                    manifest_project_name=matched_app.name,
+                    confidence=1.0 if is_custom else 0.99,
+                    risk_level=None,
+                    require_confirmation=None,
+                    extra={"publisher": matched_app.publisher or ("用户自定义沉淀" if is_custom else "")},
                 )
-                return {
-                    "is_collective": True,
-                    "collective_type": col_type,
-                    "software_name": matched_app.name,
-                    "directory_name": dname,
-                    "primary_executable": "",
-                    "product_title": matched_app.name,
-                    "publisher": matched_app.publisher or ("用户自定义沉淀" if matched_app.source == "custom" else ""),
-                    "manifest_project_name": matched_app.name,
-                    "signature_type": "Custom User Collective" if matched_app.source == "custom" else "Windows Installed Software",
-                    "suggested_category": "软件安装与程序 (Apps & Installers)",
-                    "recommended_subpath": f"应用软件/{matched_app.name}",
-                    "reason": reason_str,
-                    "confidence": 1.0 if matched_app.source == "custom" else 0.99
-                }
         except Exception as e:
             app_logger.debug("注册表应用匹配检测异常: %s", e)
 
-# 0.3 系统核心保留大容器与已知顶层系统目录黑名单
+        # 0.3 系统核心保留大容器、C盘一级根目录、广义分类大抽屉、内部依赖目录
         SYSTEM_CONTAINER_NAMES = {
             "downloads", "download", "下载", "我的下载", "下载内容", "安装包", "软件安装包", "安装程序", "软件下载", "临时下载",
             "desktop", "桌面", "documents", "文档", "user", "users", "administrator",
             "program files", "program files (x86)", "appdata", "local", "roaming",
             "$recycle.bin", "system volume information", "windows", "perflogs",
-            "recovery", "boot"
+            "recovery", "boot", "_internal", "internal", "__pycache__",
         }
-        if dname_lower in SYSTEM_CONTAINER_NAMES:
+        if (
+            dname_lower in SYSTEM_CONTAINER_NAMES
+            or (len(p.parts) == 2 and p.parts[0].lower().startswith("c:"))
+            or cls.match_broad_container(dname)
+        ):
             return None
 
-        # 若在 C 盘系统盘的一级根目录下 (如 C:\ProgramData)，保护不被误识别为单个实体
-        if len(p.parts) == 2 and p.parts[0].lower().startswith("c:"):
-            return None
-
-        # 0.3 广义分类容器（如 "项目", "多媒体", "游戏", "电影", "设计", "财务", "学习", "backups", "MovedApps"）属于大抽屉，绝不可作为独立单个实体剪枝！
-        if cls.match_broad_container(dname):
-            return None
-
-        # 附属/内部私有依赖目录（如 _internal, __pycache__）绝不可作为独立集体输出，必须溯源归属至主程序父目录
-        if dname_lower in {"_internal", "internal", "__pycache__"}:
-            return None
-
-        # 单次高速目录浅层窥探（合并原先多次 exists + scandir，兼顾准确率与扫描吞吐）
+        # 单次高速目录浅层窥探
         direct_files_lower: Set[str] = set()
         direct_dirs_lower: Set[str] = set()
-        direct_file_names: List[str] = []
         direct_dir_entries = []
         exe_files: List[Path] = []
         has_accompanying_dll = False
@@ -499,17 +345,11 @@ class AppDetector:
                         if entry.is_file(follow_symlinks=False):
                             low_f = entry.name.lower()
                             direct_files_lower.add(low_f)
-                            direct_file_names.append(entry.name)
                             if low_f.endswith(".exe"):
                                 exe_files.append(Path(entry.path))
-                            elif low_f.endswith(".dll") or low_f.endswith(".pyd"):
+                            elif low_f.endswith((".dll", ".pyd")):
                                 has_accompanying_dll = True
-                            if model_file is None and (
-                                low_f.endswith(".model3.json")
-                                or low_f.endswith(".model.json")
-                                or low_f.endswith(".cdi3.json")
-                                or low_f.endswith(".physics3.json")
-                            ):
+                            if model_file is None and low_f.endswith((".model3.json", ".model.json", ".cdi3.json", ".physics3.json")):
                                 model_file = entry.name
                         elif entry.is_dir(follow_symlinks=False):
                             direct_dirs_lower.add(entry.name.lower())
@@ -519,132 +359,62 @@ class AppDetector:
         except (OSError, PermissionError):
             return None
 
-        # 空目录（既无直接文件也无子目录）绝不误判为实体集体
         if not direct_files_lower and not direct_dirs_lower:
             return None
 
-        # 1. 检测依赖生态与缓存工具链原子目录 (如 node_modules, .git, venv)
+        # 1. 依赖生态与缓存工具链原子目录 (node_modules / .git / venv / KNOWN_APP_PATTERNS / Live2D)
         if dname_lower == "node_modules":
-            return {
-                "is_collective": True,
-                "collective_type": "生态工具链/依赖集体",
-                "software_name": "Node.js 依赖库 (node_modules)",
-                "directory_name": dname,
-                "primary_executable": "",
-                "product_title": "Node.js Package Modules",
-                "manifest_project_name": "node_modules",
-                "signature_type": "Node.js Dependencies",
-                "suggested_category": "开发工具链/node_modules",
-                "recommended_subpath": "开发依赖/node_modules",
-                "reason": "包含项目级 node_modules 第三方依赖库",
-                "confidence": 0.98,
-                "risk_level": "低风险",
-                "require_confirmation": False
-            }
-
+            return cls._make_collective(
+                dname, "生态工具链/依赖集体", "Node.js 依赖库 (node_modules)", "Node.js Dependencies",
+                "开发工具链/node_modules", "开发依赖/node_modules", "包含项目级 node_modules 第三方依赖库",
+                product_title="Node.js Package Modules", manifest_project_name="node_modules",
+                confidence=0.98, risk_level="低风险", require_confirmation=False,
+            )
         if dname_lower == ".git":
-            return {
-                "is_collective": True,
-                "collective_type": "代码版本管理集体",
-                "software_name": "Git 版本仓库 (.git)",
-                "directory_name": dname,
-                "primary_executable": "",
-                "product_title": "Git Repository",
-                "manifest_project_name": ".git",
-                "signature_type": "Git Version Control",
-                "suggested_category": "代码版本管理/Git",
-                "recommended_subpath": "版本管理/Git",
-                "reason": "包含核心 Git 版本仓库，严禁拆分内部对象",
-                "confidence": 0.98,
-                "risk_level": "需人工确认",
-                "require_confirmation": True
-            }
-
-        # 检查 Python 虚拟运行环境
+            return cls._make_collective(
+                dname, "代码版本管理集体", "Git 版本仓库 (.git)", "Git Version Control",
+                "代码版本管理/Git", "版本管理/Git", "包含核心 Git 版本仓库，严禁拆分内部对象",
+                product_title="Git Repository", manifest_project_name=".git", confidence=0.98,
+            )
         if "pyvenv.cfg" in direct_files_lower or dname_lower in {".venv", "venv", ".virtualenvs"}:
-            return {
-                "is_collective": True,
-                "collective_type": "运行环境集体",
-                "software_name": f"Python 虚拟环境 ({dname})",
-                "directory_name": dname,
-                "primary_executable": "python.exe",
-                "product_title": "Python Virtualenv",
-                "manifest_project_name": dname,
-                "signature_type": "Python venv/pyvenv.cfg",
-                "suggested_category": "开发工具链/Python环境与缓存",
-                "recommended_subpath": f"运行环境/Python/{dname}",
-                "reason": "检测到 pyvenv.cfg 配置文件，属于独立 Python 虚拟环境",
-                "confidence": 0.96,
-                "risk_level": "需人工确认",
-                "require_confirmation": True
-            }
+            return cls._make_collective(
+                dname, "运行环境集体", f"Python 虚拟环境 ({dname})", "Python venv/pyvenv.cfg",
+                "开发工具链/Python环境与缓存", f"运行环境/Python/{dname}", "检测到 pyvenv.cfg 配置文件，属于独立 Python 虚拟环境",
+                primary_executable="python.exe", product_title="Python Virtualenv", confidence=0.96,
+            )
 
-        # 检查匹配 KNOWN_APP_PATTERNS（修复多级路径模式原逻辑失效 Bug，支持尾路径精确匹配）
         norm_dir_lower = norm_dir.lower()
         for rule in KNOWN_APP_PATTERNS:
             for pat in rule["patterns"]:
                 pat_clean = pat.lower().strip("\\/")
-                if "\\" in pat_clean:
-                    matched_pat = norm_dir_lower.endswith("\\" + pat_clean) or norm_dir_lower == pat_clean
-                else:
-                    matched_pat = (pat_clean == dname_lower)
+                matched_pat = (norm_dir_lower.endswith("\\" + pat_clean) or norm_dir_lower == pat_clean) if "\\" in pat_clean else (pat_clean == dname_lower)
                 if matched_pat:
-                    return {
-                        "is_collective": True,
-                        "collective_type": "缓存集体" if rule.get("is_cache") else "生态工具链/依赖集体",
-                        "is_cache": bool(rule.get("is_cache")),
-                        "software_name": rule["app_name"],
-                        "directory_name": dname,
-                        "primary_executable": "",
-                        "product_title": rule["app_name"],
-                        "manifest_project_name": dname,
-                        "signature_type": rule["app_name"],
-                        "suggested_category": rule["category"],
-                        "recommended_subpath": sanitize_subpath(rule["app_name"]),
-                        "reason": rule["rationale_template"],
-                        "confidence": 0.95,
-                        "risk_level": rule["default_risk"],
-                        "require_confirmation": (rule["default_risk"] != "低风险")
-                    }
+                    return cls._make_collective(
+                        dname, "缓存集体" if rule.get("is_cache") else "生态工具链/依赖集体",
+                        rule["app_name"], rule["app_name"], rule["category"], sanitize_subpath(rule["app_name"]),
+                        rule["rationale_template"], product_title=rule["app_name"],
+                        confidence=0.95, risk_level=rule["default_risk"],
+                        require_confirmation=(rule["default_risk"] != "低风险"),
+                        extra={"is_cache": bool(rule.get("is_cache"))},
+                    )
 
-        # 1.5 检查 Live2D 虚拟角色模型与 AI 媒体实体资产 (.model3.json, .model.json, physics3.json)
         if model_file:
-            clean_m = sanitize_subpath(dname)
-            return {
-                "is_collective": True,
-                "collective_type": "Live2D模型集体",
-                "software_name": f"{dname} (Live2D模型)",
-                "directory_name": dname,
-                "primary_executable": "",
-                "product_title": f"Live2D Model ({dname})",
-                "manifest_project_name": dname,
-                "signature_type": f"Live2D Model ({model_file})",
-                "suggested_category": "图像设计与素材 (Design & Assets)",
-                "recommended_subpath": f"Live2D模型/{clean_m}",
-                "reason": f"检测到 Live2D 角色模型核心清单 {model_file}，属于不可拆分模型资产整体",
-                "confidence": 0.98,
-                "risk_level": "需人工确认",
-                "require_confirmation": True
-            }
+            return cls._make_collective(
+                dname, "Live2D模型集体", f"{dname} (Live2D模型)", f"Live2D Model ({model_file})",
+                "图像设计与素材 (Design & Assets)", f"Live2D模型/{sanitize_subpath(dname)}",
+                f"检测到 Live2D 角色模型核心清单 {model_file}，属于不可拆分模型资产整体",
+                product_title=f"Live2D Model ({dname})", confidence=0.98,
+            )
 
-        # 2. 核心泛型机制：父子语义广义-狭义落差拓扑佐证机制 (Semantic Granularity Hierarchy Corroboration)
-        # 增强守卫：
-        # - 通用占位/暂存目录 (如 新建文件夹, temp, misc, 未分类) 严禁盲封，放行扫描展开内部真实资产；
-        # - 纯年份/季度中间分组目录 (无直接文件且含 >=2 个子目录，如 2025/项目A, 2025/项目B) 放行展开；
-        # - 祖父目录回溯仅限直接父目录为版本/包装层时启用，防止跨层误封。
+        # 2. 父子语义广义-狭义落差拓扑佐证机制
         is_generic_placeholder = (
             dname_lower in _GENERIC_NON_ENTITY_NAMES
             or bool(_GENERIC_NEW_FOLDER_RE.match(dname_lower))
-            or (
-                bool(_YEAR_OR_QUARTER_GROUP_RE.match(dname_lower))
-                and not direct_files_lower
-                and len(direct_dirs_lower) >= 2
-            )
+            or (bool(_YEAR_OR_QUARTER_GROUP_RE.match(dname_lower)) and not direct_files_lower and len(direct_dirs_lower) >= 2)
         )
         try:
             parent_name = p.parent.name
             parent_broad = cls.match_broad_container(parent_name)
-            # 仅当直接父级是明确的版本/包装层（如 soft_v1.0, 2025, Q1）时，才向上回溯一级寻找广义祖先
             if not parent_broad and len(p.parents) >= 2 and _VERSION_WRAPPER_RE.search(parent_name):
                 grand_name = p.parents[1].name
                 parent_broad = cls.match_broad_container(grand_name)
@@ -656,476 +426,110 @@ class AppDetector:
                 clean_name = sanitize_subpath(dname)
                 prefix = broad_info.get("subpath_prefix", parent_name)
 
-                # 若目录下仅有多个独立安装包且无运行库，即便位于应用大抽屉下也绝不盲封为单个应用
                 non_installer_exes = [e for e in exe_files if not INSTALLER_PATTERN.search(e.name)]
-                if (
-                    broad_key == "app"
-                    and len(exe_files) >= 2
-                    and not non_installer_exes
-                    and not has_accompanying_dll
-                ):
+                if broad_key == "app" and len(exe_files) >= 2 and not non_installer_exes and not has_accompanying_dll:
                     return None
 
-                # 2.1 归档与备份大抽屉 (backups, 归档备份, 历史备份) 下的实体：绝对强制上位赋权！
-                # 严禁因内部包含 requirements.txt 或 package.json 反客为主误判为活跃开发工程！
-                if broad_key == "backup":
-                    return {
-                        "is_collective": True,
-                        "collective_type": "历史快照集体",
-                        "software_name": f"{dname} (历史快照)",
-                        "directory_name": dname,
-                        "primary_executable": "",
-                        "product_title": f"Snapshot Backup ({dname})",
-                        "manifest_project_name": dname,
-                        "signature_type": f"广义归档容器佐证 ({parent_name} -> {dname})",
-                        "suggested_category": broad_info["suggested_category"],
-                        "recommended_subpath": f"{prefix}/{clean_name}",
-                        "reason": f"父级 [{parent_name}] 判定为归档备份容器，当前目录 [{dname}] 强行继承历史快照上位语义，整盘原子保全",
-                        "confidence": 0.99,
-                        "risk_level": "需人工确认",
-                        "require_confirmation": True
-                    }
-
-                # 2.2 应用软件与工具大抽屉 (MovedApps, Apps, Tools, 软件, 工具) 下的实体
-                if broad_key == "app":
-                    return {
-                        "is_collective": True,
-                        "collective_type": "独立软件集体",
-                        "software_name": f"{dname} (应用软件)",
-                        "directory_name": dname,
-                        "primary_executable": "",
-                        "product_title": f"Application ({dname})",
-                        "manifest_project_name": dname,
-                        "signature_type": f"广义应用容器佐证 ({parent_name} -> {dname})",
-                        "suggested_category": broad_info["suggested_category"],
-                        "recommended_subpath": f"{prefix}/{clean_name}",
-                        "reason": f"父级 [{parent_name}] 判定为应用软件容器，当前目录 [{dname}] 判定为独立应用实体，整盘原子保全",
-                        "confidence": 0.98,
-                        "risk_level": "需人工确认",
-                        "require_confirmation": True
-                    }
-
-                # 2.3 财务商务大抽屉 (财务, 发票, 合同, 订单) 下的实体
-                if broad_key == "finance":
-                    return {
-                        "is_collective": True,
-                        "collective_type": "业务账套集体",
-                        "software_name": f"{dname} (财务商务)",
-                        "directory_name": dname,
-                        "primary_executable": "",
-                        "product_title": dname,
-                        "manifest_project_name": dname,
-                        "signature_type": f"广义财务容器佐证 ({parent_name} -> {dname})",
-                        "suggested_category": broad_info["suggested_category"],
-                        "recommended_subpath": f"{prefix}/{clean_name}",
-                        "reason": f"父级 [{parent_name}] 判定为财务商务容器，当前目录 [{dname}] 判定为业务账套不可拆分集体，整盘原子保全",
-                        "confidence": 0.98,
-                        "risk_level": "需人工确认",
-                        "require_confirmation": True
-                    }
-
-                # 2.4 图像设计与素材大抽屉 (设计, 素材, Live2D) 下的实体
-                if broad_key == "design":
-                    return {
-                        "is_collective": True,
-                        "collective_type": "业务实体集体",
-                        "software_name": f"{dname} ({broad_info['subpath_prefix']})",
-                        "directory_name": dname,
-                        "primary_executable": "",
-                        "product_title": dname,
-                        "manifest_project_name": dname,
-                        "signature_type": f"广义设计容器佐证 ({parent_name} -> {dname})",
-                        "suggested_category": broad_info["suggested_category"],
-                        "recommended_subpath": f"{prefix}/{clean_name}",
-                        "reason": f"父级 [{parent_name}] 判定为设计资产容器，当前目录 [{dname}] 判定为狭义业务实体，整盘原子保全",
-                        "confidence": 0.95,
-                        "risk_level": "需人工确认",
-                        "require_confirmation": True
-                    }
-
-                # 2.5 影视与多媒体大抽屉 (多媒体, 视频, 电影) 下的实体
-                if broad_key == "media":
-                    return {
-                        "is_collective": True,
-                        "collective_type": "业务实体集体",
-                        "software_name": f"{dname} ({broad_info['subpath_prefix']})",
-                        "directory_name": dname,
-                        "primary_executable": "",
-                        "product_title": dname,
-                        "manifest_project_name": dname,
-                        "signature_type": f"广义多媒体容器佐证 ({parent_name} -> {dname})",
-                        "suggested_category": broad_info["suggested_category"],
-                        "recommended_subpath": f"{prefix}/{clean_name}",
-                        "reason": f"父级 [{parent_name}] 判定为影音媒体容器，当前目录 [{dname}] 判定为狭义业务实体，整盘原子保全",
-                        "confidence": 0.95,
-                        "risk_level": "需人工确认",
-                        "require_confirmation": True
-                    }
-                # 2.6 知识文档大抽屉 (文档, 资料, 学习, 教程) 下的实体
-                if broad_key == "docs":
-                    return {
-                        "is_collective": True,
-                        "collective_type": "业务实体集体",
-                        "software_name": f"{dname} ({broad_info['subpath_prefix']})",
-                        "directory_name": dname,
-                        "primary_executable": "",
-                        "product_title": dname,
-                        "manifest_project_name": dname,
-                        "signature_type": f"广义文档容器佐证 ({parent_name} -> {dname})",
-                        "suggested_category": broad_info["suggested_category"],
-                        "recommended_subpath": f"{prefix}/{clean_name}",
-                        "reason": f"父级 [{parent_name}] 判定为知识文档容器，当前目录 [{dname}] 判定为狭义业务实体，整盘原子保全",
-                        "confidence": 0.95,
-                        "risk_level": "需人工确认",
-                        "require_confirmation": True
-                    }
-
-                # 2.7 游戏资产大抽屉 (游戏, 单机游戏, 网络游戏) 下的实体
-                if broad_key == "game":
-                    return {
-                        "is_collective": True,
-                        "collective_type": "业务实体集体",
-                        "software_name": f"{dname} ({broad_info['subpath_prefix']})",
-                        "directory_name": dname,
-                        "primary_executable": "",
-                        "product_title": dname,
-                        "manifest_project_name": dname,
-                        "signature_type": f"广义游戏容器佐证 ({parent_name} -> {dname})",
-                        "suggested_category": broad_info["suggested_category"],
-                        "recommended_subpath": f"{prefix}/{clean_name}",
-                        "reason": f"父级 [{parent_name}] 判定为游戏资产容器，当前目录 [{dname}] 判定为狭义业务实体，整盘原子保全",
-                        "confidence": 0.95,
-                        "risk_level": "需人工确认",
-                        "require_confirmation": True
-                    }
-
-                # 2.8 开发工程大抽屉 (项目, 工程, workspace, repos) 下具备狭义业务实体后缀
-                if broad_key == "project" and NARROW_ENTITY_SUFFIX_PATTERN.match(dname):
-                    return {
-                        "is_collective": True,
-                        "collective_type": "业务实体集体",
-                        "software_name": f"{dname} ({broad_info['subpath_prefix']})",
-                        "directory_name": dname,
-                        "primary_executable": "",
-                        "product_title": dname,
-                        "manifest_project_name": dname,
-                        "signature_type": f"广义工程容器佐证 ({parent_name} -> {dname})",
-                        "suggested_category": broad_info["suggested_category"],
-                        "recommended_subpath": f"{prefix}/{clean_name}",
-                        "reason": f"父级 [{parent_name}] 判定为工程项目大抽屉，当前目录 [{dname}] 判定为狭义业务实体，整盘原子保全",
-                        "confidence": 0.95,
-                        "risk_level": "需人工确认",
-                        "require_confirmation": True
-                    }
+                # (collective_type, sw_suffix, product_title, sig_lbl, reason_tail, confidence)
+                _BROAD_SPEC = {
+                    "backup": ("历史快照集体", "历史快照", f"Snapshot Backup ({dname})", "归档", "归档备份容器，当前目录 [{dname}] 强行继承历史快照上位语义，整盘原子保全", 0.99),
+                    "app": ("独立软件集体", "应用软件", f"Application ({dname})", "应用", "应用软件容器，当前目录 [{dname}] 判定为独立应用实体，整盘原子保全", 0.98),
+                    "finance": ("业务账套集体", "财务商务", dname, "财务", "财务商务容器，当前目录 [{dname}] 判定为业务账套不可拆分集体，整盘原子保全", 0.98),
+                    "design": ("业务实体集体", prefix, dname, "设计", "设计资产容器，当前目录 [{dname}] 判定为狭义业务实体，整盘原子保全", 0.95),
+                    "media": ("业务实体集体", prefix, dname, "多媒体", "影音媒体容器，当前目录 [{dname}] 判定为狭义业务实体，整盘原子保全", 0.95),
+                    "docs": ("业务实体集体", prefix, dname, "文档", "知识文档容器，当前目录 [{dname}] 判定为狭义业务实体，整盘原子保全", 0.95),
+                    "game": ("业务实体集体", prefix, dname, "游戏", "游戏资产容器，当前目录 [{dname}] 判定为狭义业务实体，整盘原子保全", 0.95),
+                    "project": ("业务实体集体", prefix, dname, "工程", "工程项目大抽屉，当前目录 [{dname}] 判定为狭义业务实体，整盘原子保全", 0.95),
+                }
+                if broad_key in _BROAD_SPEC and (broad_key != "project" or NARROW_ENTITY_SUFFIX_PATTERN.match(dname)):
+                    ctype, sw_suf, ptitle, sig_lbl, r_tail, conf = _BROAD_SPEC[broad_key]
+                    return cls._make_collective(
+                        dname, ctype, f"{dname} ({sw_suf})", f"广义{sig_lbl}容器佐证 ({parent_name} -> {dname})",
+                        broad_info["suggested_category"], f"{prefix}/{clean_name}",
+                        f"父级 [{parent_name}] 判定为{r_tail.format(dname=dname)}",
+                        product_title=ptitle, confidence=conf,
+                    )
         except Exception:
             pass
 
-        # 3. 检查开发工程项目清单 (Project Manifests)
-        # 3.1 Node.js / 前端项目 (package.json)
-        pkg_json_path = p / "package.json"
-        if pkg_json_path.exists() and pkg_json_path.is_file():
-            proj_name = dname
-            desc = ""
-            framework_tag = "前端/Node"
+        # 3. 开发与创作工程清单 (Project Manifests)
+        if "package.json" in direct_files_lower:
+            proj_name, desc, fw = dname, "", "前端/Node"
             try:
-                with open(pkg_json_path, "r", encoding="utf-8", errors="ignore") as f:
-                    pj = json.load(f)
-                    if isinstance(pj, dict):
-                        proj_name = pj.get("name") or proj_name
-                        desc = pj.get("description", "")
-                        deps = {**pj.get("dependencies", {}), **pj.get("devDependencies", {})}
-                        if "vue" in deps: framework_tag = "Vue 前端"
-                        elif "react" in deps or "next" in deps: framework_tag = "React 前端"
-                        elif "electron" in deps: framework_tag = "Electron 客户端"
-                        elif "express" in deps or "koa" in deps or "nest" in deps: framework_tag = "Node 后端服务"
-                        elif "vite" in deps: framework_tag = "Vite 前端"
+                pj = json.loads((p / "package.json").read_text(encoding="utf-8", errors="ignore"))
+                if isinstance(pj, dict):
+                    proj_name = pj.get("name") or proj_name
+                    desc = pj.get("description", "")
+                    deps = {**pj.get("dependencies", {}), **pj.get("devDependencies", {})}
+                    if "vue" in deps: fw = "Vue 前端"
+                    elif "react" in deps or "next" in deps: fw = "React 前端"
+                    elif "electron" in deps: fw = "Electron 客户端"
+                    elif any(k in deps for k in ("express", "koa", "nest")): fw = "Node 后端服务"
+                    elif "vite" in deps: fw = "Vite 前端"
             except Exception:
                 pass
-            clean_proj_name = sanitize_subpath(proj_name)
-            return {
-                "is_collective": True,
-                "collective_type": "开发工程集体",
-                "software_name": f"{proj_name} ({framework_tag})",
-                "directory_name": dname,
-                "primary_executable": "",
-                "product_title": f"{proj_name} - {desc}" if desc else proj_name,
-                "manifest_project_name": proj_name,
-                "signature_type": f"Node.js ({framework_tag})",
-                "suggested_category": "代码项目与依赖 (Dev & Code)",
-                "recommended_subpath": f"前端工程/{clean_proj_name}",
-                "reason": f"检测到 package.json 清单文件 (工程名: {proj_name})",
-                "confidence": 0.95,
-                "risk_level": "需人工确认",
-                "require_confirmation": True
-            }
+            return cls._make_collective(
+                dname, "开发工程集体", f"{proj_name} ({fw})", f"Node.js ({fw})",
+                "代码项目与依赖 (Dev & Code)", f"前端工程/{sanitize_subpath(proj_name)}",
+                f"检测到 package.json 清单文件 (工程名: {proj_name})",
+                product_title=f"{proj_name} - {desc}" if desc else proj_name, manifest_project_name=proj_name,
+            )
 
-        # 2.2 Java Maven 工程 (pom.xml)
-        pom_path = p / "pom.xml"
-        if pom_path.exists() and pom_path.is_file():
-            artifact_id = dname
-            try:
-                content = pom_path.read_text(encoding="utf-8", errors="ignore")
-                m = re.search(r"<artifactId>(.*?)</artifactId>", content)
-                if m: artifact_id = m.group(1).strip()
-            except Exception:
-                pass
-            clean_art = sanitize_subpath(artifact_id)
-            return {
-                "is_collective": True,
-                "collective_type": "开发工程集体",
-                "software_name": f"{artifact_id} (Java/Maven)",
-                "directory_name": dname,
-                "primary_executable": "",
-                "product_title": artifact_id,
-                "manifest_project_name": artifact_id,
-                "signature_type": "Java (Maven)",
-                "suggested_category": "代码项目与依赖 (Dev & Code)",
-                "recommended_subpath": f"Java工程/{clean_art}",
-                "reason": f"检测到 pom.xml 构建配置 (构件: {artifact_id})",
-                "confidence": 0.95,
-                "risk_level": "需人工确认",
-                "require_confirmation": True
-            }
+        for m_file, regex, split_slash, sw_tag, sig, sub_pref, r_tpl in (
+            ("pom.xml", r"<artifactId>(.*?)</artifactId>", False, "Java/Maven", "Java (Maven)", "Java工程", "检测到 pom.xml 构建配置 (构件: {n})"),
+            ("cargo.toml", r'name\s*=\s*["\']([^"\']+)["\']', False, "Rust/Cargo", "Rust (Cargo)", "Rust工程", "检测到 Cargo.toml 清单 (包名: {n})"),
+            ("go.mod", r'module\s+([^\s]+)', True, "Go/Golang", "Go (go.mod)", "Go工程", "检测到 go.mod 模块配置 (模块名: {n})"),
+        ):
+            if m_file in direct_files_lower:
+                proj_id = dname
+                try:
+                    m = re.search(regex, (p / m_file).read_text(encoding="utf-8", errors="ignore"))
+                    if m:
+                        proj_id = m.group(1).strip().split("/")[-1] if split_slash else m.group(1).strip()
+                except Exception:
+                    pass
+                return cls._make_collective(
+                    dname, "开发工程集体", f"{proj_id} ({sw_tag})", sig,
+                    "代码项目与依赖 (Dev & Code)", f"{sub_pref}/{sanitize_subpath(proj_id)}",
+                    r_tpl.format(n=proj_id), product_title=proj_id, manifest_project_name=proj_id,
+                )
 
-        # 2.3 Rust 工程 (Cargo.toml)
-        cargo_path = p / "Cargo.toml"
-        if cargo_path.exists() and cargo_path.is_file():
-            pkg_name = dname
-            try:
-                content = cargo_path.read_text(encoding="utf-8", errors="ignore")
-                m = re.search(r'name\s*=\s*["\']([^"\']+)["\']', content)
-                if m: pkg_name = m.group(1).strip()
-            except Exception:
-                pass
-            clean_pkg = sanitize_subpath(pkg_name)
-            return {
-                "is_collective": True,
-                "collective_type": "开发工程集体",
-                "software_name": f"{pkg_name} (Rust/Cargo)",
-                "directory_name": dname,
-                "primary_executable": "",
-                "product_title": pkg_name,
-                "manifest_project_name": pkg_name,
-                "signature_type": "Rust (Cargo)",
-                "suggested_category": "代码项目与依赖 (Dev & Code)",
-                "recommended_subpath": f"Rust工程/{clean_pkg}",
-                "reason": f"检测到 Cargo.toml 清单 (包名: {pkg_name})",
-                "confidence": 0.95,
-                "risk_level": "需人工确认",
-                "require_confirmation": True
-            }
+        clean_n = sanitize_subpath(dname)
+        _DEV_CAT = "代码项目与依赖 (Dev & Code)"
+        for cond, ctype, sw_suf, sig, cat, sub_pref, reason, conf in (
+            ("pyproject.toml" in direct_files_lower or "requirements.txt" in direct_files_lower, "开发工程集体", "Python 工程", "Python (requirements/pyproject)", _DEV_CAT, "Python工程", "检测到 Python 工程依赖配置文件", 0.92),
+            ("cmakelists.txt" in direct_files_lower, "开发工程集体", "C/C++ CMake", "C/C++ (CMakeLists.txt)", _DEV_CAT, "C_CPP工程", "检测到 CMakeLists.txt 构建清单，属于 C/C++ 工程整体", 0.94),
+            (any(f.endswith((".sln", ".csproj", ".vbproj")) for f in direct_files_lower), "开发工程集体", ".NET/C# 工程", ".NET Solution/Project", _DEV_CAT, "DotNet工程", "检测到 .sln/.csproj 解决方案文件，属于 .NET 开发工程整体", 0.94),
+            ("build.gradle" in direct_files_lower or "build.gradle.kts" in direct_files_lower, "开发工程集体", "Gradle 工程", "Gradle Project", _DEV_CAT, "Java工程", "检测到 build.gradle 构建清单，属于 Java/Kotlin/Android 工程整体", 0.94),
+            ("pubspec.yaml" in direct_files_lower, "开发工程集体", "Flutter/Dart", "Flutter (pubspec.yaml)", _DEV_CAT, "移动开发", "检测到 pubspec.yaml，属于 Flutter/Dart 工程整体", 0.94),
+            (("assets" in direct_dirs_lower and "projectsettings" in direct_dirs_lower) or "project.godot" in direct_files_lower, "开发工程集体", f"{'Godot' if 'project.godot' in direct_files_lower else 'Unity'} 工程", f"{'Godot' if 'project.godot' in direct_files_lower else 'Unity'} Game Project", "游戏娱乐与资产 (Games & Entertainment)", "游戏工程", f"检测到 {'Godot' if 'project.godot' in direct_files_lower else 'Unity'} 引擎工程结构，整盘原子保全", 0.96),
+            (".obsidian" in direct_dirs_lower, "业务实体集体", "Obsidian 知识库", "Obsidian Vault", "文档报表与账套 (Docs & Business)", "知识文档", "检测到 .obsidian 配置目录，属于不可拆分个人知识库整体", 0.96),
+            (".git" in direct_dirs_lower, "开发工程集体", "Git 仓库工程", "Git Working Repository", _DEV_CAT, "代码仓库", "检测到根目录包含 .git 版本库，判定为完整代码工程集体，杜绝源码碎片散落", 0.95),
+        ):
+            if cond:
+                return cls._make_collective(
+                    dname, ctype, f"{dname} ({sw_suf})", sig, cat, f"{sub_pref}/{clean_n}", reason, confidence=conf
+                )
 
-        # 2.4 Go 工程 (go.mod)
-        gomod_path = p / "go.mod"
-        if gomod_path.exists() and gomod_path.is_file():
-            mod_name = dname
-            try:
-                content = gomod_path.read_text(encoding="utf-8", errors="ignore")
-                m = re.search(r'module\s+([^\s]+)', content)
-                if m: mod_name = m.group(1).strip().split("/")[-1]
-            except Exception:
-                pass
-            clean_mod = sanitize_subpath(mod_name)
-            return {
-                "is_collective": True,
-                "collective_type": "开发工程集体",
-                "software_name": f"{mod_name} (Go/Golang)",
-                "directory_name": dname,
-                "primary_executable": "",
-                "product_title": mod_name,
-                "manifest_project_name": mod_name,
-                "signature_type": "Go (go.mod)",
-                "suggested_category": "代码项目与依赖 (Dev & Code)",
-                "recommended_subpath": f"Go工程/{clean_mod}",
-                "reason": f"检测到 go.mod 模块配置 (模块名: {mod_name})",
-                "confidence": 0.95,
-                "risk_level": "需人工确认",
-                "require_confirmation": True
-            }
-
-        # 2.5 Python 工程 (pyproject.toml 或 requirements.txt)
-        if "pyproject.toml" in direct_files_lower or "requirements.txt" in direct_files_lower:
-            clean_py = sanitize_subpath(dname)
-            return {
-                "is_collective": True,
-                "collective_type": "开发工程集体",
-                "software_name": f"{dname} (Python 工程)",
-                "directory_name": dname,
-                "primary_executable": "",
-                "product_title": dname,
-                "manifest_project_name": dname,
-                "signature_type": "Python (requirements/pyproject)",
-                "suggested_category": "代码项目与依赖 (Dev & Code)",
-                "recommended_subpath": f"Python工程/{clean_py}",
-                "reason": "检测到 Python 工程依赖配置文件",
-                "confidence": 0.92,
-                "risk_level": "需人工确认",
-                "require_confirmation": True
-            }
-
-        # 2.6 更多现代开发与创作工程清单（CMake / .NET / Gradle / Flutter / Unity / Godot / Obsidian / Git 仓库根）
-        if "cmakelists.txt" in direct_files_lower:
-            clean_n = sanitize_subpath(dname)
-            return {
-                "is_collective": True,
-                "collective_type": "开发工程集体",
-                "software_name": f"{dname} (C/C++ CMake)",
-                "directory_name": dname,
-                "primary_executable": "",
-                "product_title": dname,
-                "manifest_project_name": dname,
-                "signature_type": "C/C++ (CMakeLists.txt)",
-                "suggested_category": "代码项目与依赖 (Dev & Code)",
-                "recommended_subpath": f"C_CPP工程/{clean_n}",
-                "reason": "检测到 CMakeLists.txt 构建清单，属于 C/C++ 工程整体",
-                "confidence": 0.94,
-                "risk_level": "需人工确认",
-                "require_confirmation": True
-            }
-
-        if any(f.endswith((".sln", ".csproj", ".vbproj")) for f in direct_files_lower):
-            clean_n = sanitize_subpath(dname)
-            return {
-                "is_collective": True,
-                "collective_type": "开发工程集体",
-                "software_name": f"{dname} (.NET/C# 工程)",
-                "directory_name": dname,
-                "primary_executable": "",
-                "product_title": dname,
-                "manifest_project_name": dname,
-                "signature_type": ".NET Solution/Project",
-                "suggested_category": "代码项目与依赖 (Dev & Code)",
-                "recommended_subpath": f"DotNet工程/{clean_n}",
-                "reason": "检测到 .sln/.csproj 解决方案文件，属于 .NET 开发工程整体",
-                "confidence": 0.94,
-                "risk_level": "需人工确认",
-                "require_confirmation": True
-            }
-
-        if "build.gradle" in direct_files_lower or "build.gradle.kts" in direct_files_lower:
-            clean_n = sanitize_subpath(dname)
-            return {
-                "is_collective": True,
-                "collective_type": "开发工程集体",
-                "software_name": f"{dname} (Gradle 工程)",
-                "directory_name": dname,
-                "primary_executable": "",
-                "product_title": dname,
-                "manifest_project_name": dname,
-                "signature_type": "Gradle Project",
-                "suggested_category": "代码项目与依赖 (Dev & Code)",
-                "recommended_subpath": f"Java工程/{clean_n}",
-                "reason": "检测到 build.gradle 构建清单，属于 Java/Kotlin/Android 工程整体",
-                "confidence": 0.94,
-                "risk_level": "需人工确认",
-                "require_confirmation": True
-            }
-
-        if "pubspec.yaml" in direct_files_lower:
-            clean_n = sanitize_subpath(dname)
-            return {
-                "is_collective": True,
-                "collective_type": "开发工程集体",
-                "software_name": f"{dname} (Flutter/Dart)",
-                "directory_name": dname,
-                "primary_executable": "",
-                "product_title": dname,
-                "manifest_project_name": dname,
-                "signature_type": "Flutter (pubspec.yaml)",
-                "suggested_category": "代码项目与依赖 (Dev & Code)",
-                "recommended_subpath": f"移动开发/{clean_n}",
-                "reason": "检测到 pubspec.yaml，属于 Flutter/Dart 工程整体",
-                "confidence": 0.94,
-                "risk_level": "需人工确认",
-                "require_confirmation": True
-            }
-
-        if ("assets" in direct_dirs_lower and "projectsettings" in direct_dirs_lower) or "project.godot" in direct_files_lower:
-            clean_n = sanitize_subpath(dname)
-            eng = "Godot" if "project.godot" in direct_files_lower else "Unity"
-            return {
-                "is_collective": True,
-                "collective_type": "开发工程集体",
-                "software_name": f"{dname} ({eng} 工程)",
-                "directory_name": dname,
-                "primary_executable": "",
-                "product_title": dname,
-                "manifest_project_name": dname,
-                "signature_type": f"{eng} Game Project",
-                "suggested_category": "游戏娱乐与资产 (Games & Entertainment)",
-                "recommended_subpath": f"游戏工程/{clean_n}",
-                "reason": f"检测到 {eng} 引擎工程结构，整盘原子保全",
-                "confidence": 0.96,
-                "risk_level": "需人工确认",
-                "require_confirmation": True
-            }
-
-        if ".obsidian" in direct_dirs_lower:
-            clean_n = sanitize_subpath(dname)
-            return {
-                "is_collective": True,
-                "collective_type": "业务实体集体",
-                "software_name": f"{dname} (Obsidian 知识库)",
-                "directory_name": dname,
-                "primary_executable": "",
-                "product_title": dname,
-                "manifest_project_name": dname,
-                "signature_type": "Obsidian Vault",
-                "suggested_category": "文档报表与账套 (Docs & Business)",
-                "recommended_subpath": f"知识文档/{clean_n}",
-                "reason": "检测到 .obsidian 配置目录，属于不可拆分个人知识库整体",
-                "confidence": 0.96,
-                "risk_level": "需人工确认",
-                "require_confirmation": True
-            }
-
-        if ".git" in direct_dirs_lower:
-            clean_n = sanitize_subpath(dname)
-            return {
-                "is_collective": True,
-                "collective_type": "开发工程集体",
-                "software_name": f"{dname} (Git 仓库工程)",
-                "directory_name": dname,
-                "primary_executable": "",
-                "product_title": dname,
-                "manifest_project_name": dname,
-                "signature_type": "Git Working Repository",
-                "suggested_category": "代码项目与依赖 (Dev & Code)",
-                "recommended_subpath": f"代码仓库/{clean_n}",
-                "reason": "检测到根目录包含 .git 版本库，判定为完整代码工程集体，杜绝源码碎片散落",
-                "confidence": 0.95,
-                "risk_level": "需人工确认",
-                "require_confirmation": True
-            }
-
-        # 3. 检查独立绿色软件主程序与特征 (Standalone Executable / App Collectives)
-        # 区分强伴生运行目录与弱通用目录（避免普通文件夹里放了 "数据/" + "Setup.exe" 被误判为已安装应用）
+        # 4. 独立绿色软件主程序与伴生运行时特征
         STRONG_APP_COMPANION_DIRS = {
             "_internal", "internal", "runtime", "resources", "res", "locales",
             "plugins", "platforms", "modules", "lib", "libs", "bin",
             "share", "translations", "jre", "jdk", "monobleedingedge",
             "swiftshader", "electron", "组件", "插件", "模块", "部件"
         }
-
         has_companion_folder = any(dn in STRONG_APP_COMPANION_DIRS for dn in direct_dirs_lower)
         has_sub_dll = False
-
         if not has_accompanying_dll:
             for d_entry in direct_dir_entries[:12]:
                 try:
                     with os.scandir(d_entry.path) as sub_it:
-                        for sub_e in sub_it:
-                            if sub_e.is_file(follow_symlinks=False):
-                                slow = sub_e.name.lower()
-                                if slow.endswith((".dll", ".pyd", ".so", ".asar", ".pak")):
-                                    has_sub_dll = True
-                                    break
+                        if any(sub_e.is_file(follow_symlinks=False) and sub_e.name.lower().endswith((".dll", ".pyd", ".so", ".asar", ".pak")) for sub_e in sub_it):
+                            has_sub_dll = True
+                            break
                 except (OSError, PermissionError):
                     pass
-                if has_sub_dll:
-                    break
 
-        # 若根目录没有 exe，探查 bin/ 子目录
         if not exe_files and "bin" in direct_dirs_lower:
             try:
                 with os.scandir(str(p / "bin")) as it_bin:
@@ -1138,128 +542,59 @@ class AppDetector:
 
         if exe_files:
             helper_pattern = re.compile(r"^(unins\w*|uninstall|setup|install|update|crashpad\w*|elevate)\.exe$", re.I)
-            non_installer_exes = [
-                e for e in exe_files
-                if not helper_pattern.match(e.name) and not INSTALLER_PATTERN.search(e.name)
-            ]
-            # 若目录下所有 exe 都是独立安装程序（如 WeChatSetup.exe / ChromeSetup.exe）且无核心运行库，判定为安装包目录而非已安装软件
+            non_installer_exes = [e for e in exe_files if not helper_pattern.match(e.name) and not INSTALLER_PATTERN.search(e.name)]
             has_pyinstaller = ("_internal" in direct_dirs_lower) or ("base_library.zip" in direct_files_lower)
             if not non_installer_exes and not has_accompanying_dll and not has_pyinstaller and not has_sub_dll:
                 return None
 
             main_exes = non_installer_exes or [e for e in exe_files if not helper_pattern.match(e.name)] or exe_files
-
-            # 准则三：PE 元数据多态异构判定法则 (PE Heterogeneity Test)
-            # 若目录内存在 2 个及以上主要可执行文件，提取各文件软件产品名；
-            # 若存在 2 个以上不同软件产品名 (如 百度网盘 vs 钉钉 vs 夸克)，判定为安装包池或多工具集合池，
-            # 坚决禁止作为单一软件实体整体封印！
             if len(main_exes) >= 2:
                 distinct_products = set()
                 try:
                     from app.core.metadata_extractor import MetadataExtractorFactory
                     for me in main_exes[:10]:
-                        p_meta = MetadataExtractorFactory.extract(str(me))
-                        s_name = (p_meta.software_name or me.stem).strip().lower()
-                        s_name_base = re.sub(r'[\d._\-]+$', '', s_name).strip()
-                        if s_name_base and len(s_name_base) >= 2:
+                        s_name_base = re.sub(r'[\d._\-]+$', '', (MetadataExtractorFactory.extract(str(me)).software_name or me.stem).strip().lower()).strip()
+                        if len(s_name_base) >= 2:
                             distinct_products.add(s_name_base)
                 except Exception:
                     pass
                 if len(distinct_products) >= 2:
                     return None
 
-            best_exe = main_exes[0]
-            for e in main_exes:
-                if e.stem.lower() in dname_lower or dname_lower in e.stem.lower():
-                    best_exe = e
-                    break
-
+            best_exe = next((e for e in main_exes if e.stem.lower() in dname_lower or dname_lower in e.stem.lower()), main_exes[0])
             prod_title, file_desc = _extract_pe_version_info(str(best_exe))
             sw_name = prod_title or file_desc or best_exe.stem
-
-            has_pyinstaller = (p / "_internal").is_dir() or (p / "base_library.zip").exists()
-            name_matches_dir = (best_exe.stem.lower() in dname_lower or dname_lower in best_exe.stem.lower())
+            name_matches_dir = best_exe.stem.lower() in dname_lower or dname_lower in best_exe.stem.lower()
             has_lnk_or_asar = (p / f"{best_exe.stem}.lnk").exists() or (p / "electron.asar").exists()
 
-            # 独立软件与安装包集合池辨别守则 (Standalone App vs Installer Pool)：
-            # 1. 若当前目录含有明显的下载/安装包词干，坚决判定为安装包池，绝不可作为单体软件剪枝！
-            is_installer_pool_dir = any(k in dname_lower for k in [
-                "安装包", "安装程序", "软件下载", "我的下载", "下载", "download", "downloads", "installer", "installers", "packages", "setup"
-            ])
-            if is_installer_pool_dir:
+            if any(k in dname_lower for k in ("安装包", "安装程序", "软件下载", "我的下载", "下载", "download", "downloads", "installer", "installers", "packages", "setup")):
                 return None
 
-            # 2. 检查核心伴生运行时特征
-            has_runtime_components = (
-                has_accompanying_dll
-                or has_companion_folder
-                or has_sub_dll
-                or has_pyinstaller
-                or has_lnk_or_asar
-            )
-
-            # 3. 若存在 2 个以上 exe 且无伴生运行时（无 dll、无配套资源文件夹、无 pyinstaller、无 asar）且名称不匹配，
-            # 判定为独立工具包散落或下载集合池，禁止作为单一软件实体整体封印！
-            if len(exe_files) >= 2 and not has_runtime_components and not name_matches_dir:
+            has_runtime = has_accompanying_dll or has_companion_folder or has_sub_dll or has_pyinstaller or has_lnk_or_asar
+            if len(exe_files) >= 2 and not has_runtime and not name_matches_dir:
                 return None
 
-            # 解禁数据盘根目录独立软件法则 (Broad vs Narrow Topology Law)：
-            # 若位于非系统盘根目录下一级 (如 D:\Clash, D:\Everything)，要求主程序名与目录强匹配，或具备明确的伴生运行时
-            is_data_drive_root_app = (
-                (len(p.parts) == 2 and not p.parts[0].lower().startswith("c:"))
-                and (name_matches_dir or has_runtime_components)
-            )
-
-            is_app_collective = (
-                has_runtime_components
-                or name_matches_dir
-                or is_data_drive_root_app
-            )
-
-            if is_app_collective:
-                clean_sw = sanitize_subpath(sw_name)
+            if has_runtime or name_matches_dir:
                 sig = f"PyInstaller 独立应用 ({best_exe.name})" if has_pyinstaller else f"独立应用 ({best_exe.name})"
-                return {
-                    "is_collective": True,
-                    "collective_type": "独立软件集体",
-                    "software_name": sw_name,
-                    "directory_name": dname,
-                    "primary_executable": best_exe.name,
-                    "product_title": prod_title or file_desc or best_exe.name,
-                    "manifest_project_name": sw_name,
-                    "signature_type": sig,
-                    "suggested_category": "软件安装与镜像 (Apps & Installers)",
-                    "recommended_subpath": f"应用软件/{clean_sw}",
-                    "reason": f"检测到核心主程序 {best_exe.name} 及配套软件依赖/资源目录，判定为不可拆分独立软件整体",
-                    "confidence": 0.98,
-                    "risk_level": "需人工确认",
-                    "require_confirmation": True
-                }
+                return cls._make_collective(
+                    dname, "独立软件集体", sw_name, sig,
+                    "软件安装与镜像 (Apps & Installers)", f"应用软件/{sanitize_subpath(sw_name)}",
+                    f"检测到核心主程序 {best_exe.name} 及配套软件依赖/资源目录，判定为不可拆分独立软件整体",
+                    primary_executable=best_exe.name, product_title=prod_title or file_desc or best_exe.name,
+                    manifest_project_name=sw_name, confidence=0.98,
+                )
 
-        # 5. 补充兜底：若目录名自身直接包含明确业务单据特征（发票、送货单、账单、明细、账套等）
-        try:
-            # 必须排除软件包装目录（如 发票明细软件-v2.3.4）与含有可执行程序的目录
-            if any(k in dname for k in ["发票", "送货单", "对账单", "报销单", "明细", "账套", "对账", "流水", "清单"]):
-                if not re.search(r"(软件|app|tool|v\d+|_v\d+)", dname, re.I) and not exe_files:
-                    clean_name = sanitize_subpath(dname)
-                    return {
-                        "is_collective": True,
-                        "collective_type": "业务账套集体",
-                        "software_name": f"{dname} (财务商务)",
-                        "directory_name": dname,
-                        "primary_executable": "",
-                        "product_title": dname,
-                        "manifest_project_name": dname,
-                        "signature_type": f"业务账套命名特征 ({dname})",
-                        "suggested_category": "文档与电子书 (Documents & Books)",
-                        "recommended_subpath": f"财务商务/{clean_name}",
-                        "reason": f"目录名命中财务/商务单据关键特征，判定为业务账套不可拆分集体",
-                        "confidence": 0.95,
-                        "risk_level": "需人工确认",
-                        "require_confirmation": True
-                    }
-        except Exception:
-            pass
+        # 5. 财务/商务单据命名特征兜底
+        if (
+            not exe_files
+            and any(k in dname for k in ("发票", "送货单", "对账单", "报销单", "明细", "账套", "对账", "流水", "清单"))
+            and not re.search(r"(软件|app|tool|v\d+|_v\d+)", dname, re.I)
+        ):
+            return cls._make_collective(
+                dname, "业务账套集体", f"{dname} (财务商务)", f"业务账套命名特征 ({dname})",
+                "文档与电子书 (Documents & Books)", f"财务商务/{clean_n}",
+                "目录名命中财务/商务单据关键特征，判定为业务账套不可拆分集体",
+            )
 
         return None
 
@@ -1675,6 +1010,15 @@ class AppDetector:
 
         return grouped_units
 
+    @staticmethod
+    def _dominant_ext(items: List[Dict[str, Any]]) -> str:
+        ext_counts: Dict[str, int] = defaultdict(int)
+        for it in items:
+            ext = Path(it.get("path") or it.get("original_path", "")).suffix.lower()
+            if ext:
+                ext_counts[ext] += 1
+        return max(ext_counts.items(), key=lambda x: x[1])[0] if ext_counts else ""
+
     @classmethod
     def generate_heuristic_subpath(
         cls,
@@ -1686,20 +1030,15 @@ class AppDetector:
         lang: str = "zh",
         source_umbrella: Optional[str] = None
     ) -> str:
-        """
-        根据整理模式 (综合/按类型/按前缀/按日期/按应用) 与命名语言，
-        生成高质量的离线推荐多级子目录层级 (recommended_subpath)。
-        """
+        """根据整理模式与命名语言，生成高质量离线推荐多级子目录层级。"""
         is_en = (lang.lower() == "en")
         p = Path(group_key)
-        
-        # 1. 按修改日期模式
+
         if mode == OrganizeMode.BY_DATE:
-            # 搜集时间戳
             mtimes = []
             for it in items:
                 m = it.get("mtime")
-                if m and isinstance(m, (int, float)) and m > 0:
+                if isinstance(m, (int, float)) and m > 0:
                     mtimes.append(m)
                 else:
                     try:
@@ -1708,150 +1047,96 @@ class AppDetector:
                             mtimes.append(os.path.getmtime(fpath))
                     except Exception:
                         pass
-            
             if mtimes:
                 import datetime
-                # 取中位数时间以防单个文件偏差
-                median_mtime = sorted(mtimes)[len(mtimes) // 2]
-                dt = datetime.datetime.fromtimestamp(median_mtime)
+                dt = datetime.datetime.fromtimestamp(sorted(mtimes)[len(mtimes) // 2])
                 return f"{dt.year}/{dt.strftime('%Y-%m')}"
-            return "2026/2026-Q1" if not is_en else "2026/2026-Q1"
+            return "2026/2026-Q1"
 
-        # 2. 按前缀模式
         if mode == OrganizeMode.BY_PREFIX:
             names = [it.get("name", Path(it.get("path", "")).name) for it in items if it.get("name") or it.get("path")]
             if len(names) >= 2:
-                # 寻找最长公共前缀
-                prefix = os.path.commonprefix(names)
-                # 清洗前缀末尾的下划线、减号、点
-                prefix = re.sub(r'[\s_\-\.]+$', '', prefix).strip()
+                prefix = re.sub(r'[\s_\-\.]+$', '', os.path.commonprefix(names)).strip()
                 if len(prefix) >= 3 and not prefix.isdigit():
                     return sanitize_subpath(prefix)
             elif len(names) == 1 and names[0]:
-                stem = Path(names[0]).stem
-                prefix_match = re.match(r'^([a-zA-Z\u4e00-\u9fa50-9]{3,})[_\-\s]', stem)
-                if prefix_match:
-                    return sanitize_subpath(prefix_match.group(1))
+                m = re.match(r'^([a-zA-Z\u4e00-\u9fa50-9]{3,})[_\-\s]', Path(names[0]).stem)
+                if m:
+                    return sanitize_subpath(m.group(1))
 
-        # 3. 按文件类型模式
         if mode == OrganizeMode.BY_TYPE:
-            ext_counts: Dict[str, int] = defaultdict(int)
-            for it in items:
-                fpath = it.get("path") or it.get("original_path", "")
-                ext = Path(fpath).suffix.lower()
-                if ext:
-                    ext_counts[ext] += 1
-            top_ext = max(ext_counts.items(), key=lambda x: x[1])[0] if ext_counts else ""
-            
-            # 扩展名到语义子目录映射
-            if top_ext in [".pdf", ".doc", ".docx", ".wps", ".odt"]:
-                return "Documents" if is_en else "文档资料"
-            elif top_ext in [".xls", ".xlsx", ".csv", ".et"]:
-                return "Spreadsheets" if is_en else "财务表格"
-            elif top_ext in [".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg", ".psd"]:
-                return "Images" if is_en else "图像图片"
-            elif top_ext in [".mp4", ".mkv", ".avi", ".mov", ".flv", ".mp3", ".wav"]:
-                return "Media" if is_en else "音视频"
-            elif top_ext in [".zip", ".rar", ".7z", ".tar", ".gz"]:
-                return "Archives" if is_en else "压缩包"
-            elif top_ext in [".exe", ".msi", ".iso", ".dmg"]:
-                return "Installers" if is_en else "安装程序"
-            elif top_ext in [".py", ".js", ".ts", ".html", ".css", ".java", ".cpp", ".rs", ".go"]:
-                return "SourceCode" if is_en else "代码工程"
+            top_ext = cls._dominant_ext(items)
+            for exts, en_name, zh_name in (
+                ((".pdf", ".doc", ".docx", ".wps", ".odt"), "Documents", "文档资料"),
+                ((".xls", ".xlsx", ".csv", ".et"), "Spreadsheets", "财务表格"),
+                ((".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg", ".psd"), "Images", "图像图片"),
+                ((".mp4", ".mkv", ".avi", ".mov", ".flv", ".mp3", ".wav"), "Media", "音视频"),
+                ((".zip", ".rar", ".7z", ".tar", ".gz"), "Archives", "压缩包"),
+                ((".exe", ".msi", ".iso", ".dmg"), "Installers", "安装程序"),
+                ((".py", ".js", ".ts", ".html", ".css", ".java", ".cpp", ".rs", ".go"), "SourceCode", "代码工程"),
+            ):
+                if top_ext in exts:
+                    return en_name if is_en else zh_name
 
-        # 4. 按应用工具链模式
-        if mode == OrganizeMode.BY_APP:
-            app_name = app_info.get("app_name", "")
-            if app_name and "未识别" not in app_name:
-                # 简化应用名称作为子路径
-                clean_app = app_name.split("(")[0].strip().replace("/", "-")
-                return sanitize_subpath(clean_app)
+        app_name = app_info.get("app_name", "")
+        if mode == OrganizeMode.BY_APP and app_name and "未识别" not in app_name:
+            return sanitize_subpath(app_name.split("(")[0].strip().replace("/", "-"))
 
-        # 5. 综合整理模式 (Comprehensive)
-        # 优先锚定源泛目录 (Source Umbrella Preservation): 若明确属于源泛目录 (如 live2D, 发票, 合同)，整盘保全该主干
+        # 5. 综合整理模式：优先锚定源泛目录
         topo_table = TopologyRoutingTable.instance()
         if source_umbrella and not topo_table.is_staging_bucket(source_umbrella):
             clean_umb = sanitize_subpath(source_umbrella)
             if clean_umb and not topo_table.is_staging_bucket(clean_umb):
                 return clean_umb
 
-        # 针对特定业务关键词智能细化（发票、合同、简历、日志等）
-        p_name = Path(group_key).name.lower()
-        names_text = (p_name + " " + " ".join([it.get("name", "") for it in items[:10]])).lower()
-
-        # 父子语义广义容器佐证：若所在目录或父目录为广义容器（如 财务、设计、媒体、项目），结合上下文细分
+        names_text = (p.name + " " + " ".join(it.get("name", "") for it in items[:10])).lower()
         parent_candidate = p.name if p.is_dir() else p.parent.name
         parent_broad = cls.match_broad_container(parent_candidate) if not topo_table.is_staging_bucket(parent_candidate) else None
         if parent_broad:
-            broad_key, broad_info = parent_broad
-            prefix = broad_info["subpath_prefix"]
-            if any(k in names_text for k in ["invoice", "发票", "receipt", "报销", "税"]):
-                return "Finance/Invoices" if is_en else f"{prefix}/发票"
-            if any(k in names_text for k in ["contract", "合同", "agreement", "协议"]):
-                return "Business/Contracts" if is_en else f"{prefix}/合同"
-            if any(k in names_text for k in ["poster", "海报", "banner", "kv", "视觉"]):
-                return "Design/Posters" if is_en else f"{prefix}/海报"
-            if any(k in names_text for k in ["icon", "图标", "logo"]):
-                return "Design/Icons" if is_en else f"{prefix}/图标"
-            if any(k in names_text for k in ["paper", "论文", "查重"]):
-                return "Docs/Thesis" if is_en else f"{prefix}/论文查重"
+            prefix = parent_broad[1]["subpath_prefix"]
+            for kws, en_v, zh_suf in (
+                (("invoice", "发票", "receipt", "报销", "税"), "Finance/Invoices", "发票"),
+                (("contract", "合同", "agreement", "协议"), "Business/Contracts", "合同"),
+                (("poster", "海报", "banner", "kv", "视觉"), "Design/Posters", "海报"),
+                (("icon", "图标", "logo"), "Design/Icons", "图标"),
+                (("paper", "论文", "查重"), "Docs/Thesis", "论文查重"),
+            ):
+                if any(k in names_text for k in kws):
+                    return en_v if is_en else f"{prefix}/{zh_suf}"
 
-        if any(k in names_text for k in ["invoice", "发票", "receipt", "报销", "税"]):
-            return "Finance/Invoices" if is_en else "财务/发票"
-        if any(k in names_text for k in ["contract", "合同", "agreement", "协议"]):
-            return "Business/Contracts" if is_en else "商务/合同"
-        if any(k in names_text for k in ["resume", "简历", "cv"]):
-            return "HR/Resumes" if is_en else "人事/简历"
-        if any(k in names_text for k in ["report", "汇报", "总结", "方案", "规划", "prd", "手册", "指南", "纪要"]):
-            return "Office/Reports" if is_en else "办公/方案汇报"
-        if any(k in names_text for k in ["screenshot", "截图", "snip"]):
-            return "Screenshots" if is_en else "屏幕截图"
-        if any(k in names_text for k in ["cache", "缓存", "dump", "temp", "临时", "scratch", "autosave"]):
-            return "Caches/Temp" if is_en else "缓存与临时"
-        if any(k in names_text for k in ["log", "日志", "crash", "trace"]):
-            return "Logs" if is_en else "运行日志"
-        if any(k in names_text for k in ["secret", "credential", "id_rsa", ".env", "token", "password", "key", "pem", "kdbx"]):
-            return "Security/Credentials" if is_en else "安全凭证/密钥"
-        if any(k in names_text for k in ["system32", "kernel32", "syswow64", "bootmgfw", "ntdll", "regedit", "cmd.exe", "hosts"]):
-            return "System/Components" if is_en else "系统核心组件"
+        for kws, en_v, zh_v in (
+            (("invoice", "发票", "receipt", "报销", "税"), "Finance/Invoices", "财务/发票"),
+            (("contract", "合同", "agreement", "协议"), "Business/Contracts", "商务/合同"),
+            (("resume", "简历", "cv"), "HR/Resumes", "人事/简历"),
+            (("report", "汇报", "总结", "方案", "规划", "prd", "手册", "指南", "纪要"), "Office/Reports", "办公/方案汇报"),
+            (("screenshot", "截图", "snip"), "Screenshots", "屏幕截图"),
+            (("cache", "缓存", "dump", "temp", "临时", "scratch", "autosave"), "Caches/Temp", "缓存与临时"),
+            (("log", "日志", "crash", "trace"), "Logs", "运行日志"),
+            (("secret", "credential", "id_rsa", ".env", "token", "password", "key", "pem", "kdbx"), "Security/Credentials", "安全凭证/密钥"),
+            (("system32", "kernel32", "syswow64", "bootmgfw", "ntdll", "regedit", "cmd.exe", "hosts"), "System/Components", "系统核心组件"),
+        ):
+            if any(k in names_text for k in kws):
+                return en_v if is_en else zh_v
 
-        # 若是已识别的应用工具链目录，给出应用级层级
-        app_name = app_info.get("app_name", "")
         if app_name and "未识别" not in app_name:
-            clean_app = app_name.split("(")[0].strip().replace("/", "-")
-            return sanitize_subpath(clean_app)
+            return sanitize_subpath(app_name.split("(")[0].strip().replace("/", "-"))
 
-        # 结合文件扩展名进行格式语义子目录划分 (兜底智能推断)
-        ext_counts: Dict[str, int] = defaultdict(int)
-        for it in items:
-            fpath = it.get("path") or it.get("original_path", "")
-            ext = Path(fpath).suffix.lower()
-            if ext:
-                ext_counts[ext] += 1
-        top_ext = max(ext_counts.items(), key=lambda x: x[1])[0] if ext_counts else ""
-
-        if top_ext in [".pdf", ".doc", ".docx", ".wps", ".odt", ".txt", ".md"]:
-            return "Documents" if is_en else "文档资料"
-        elif top_ext in [".xls", ".xlsx", ".csv", ".et"]:
-            return "Spreadsheets" if is_en else "财务表格"
-        elif top_ext in [".ppt", ".pptx", ".dps"]:
-            return "Presentations" if is_en else "演示汇报"
-        elif top_ext in [".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg", ".psd", ".ai", ".cr2", ".arw"]:
-            return "Media/Images" if is_en else "媒体/图像设计"
-        elif top_ext in [".mp4", ".mkv", ".avi", ".mov", ".flv"]:
-            return "Media/Videos" if is_en else "媒体/视频素材"
-        elif top_ext in [".mp3", ".wav", ".flac", ".m4a"]:
-            return "Media/Audio" if is_en else "媒体/音频录音"
-        elif top_ext in [".zip", ".rar", ".7z", ".tar", ".gz", ".bz2"]:
-            return "Archives" if is_en else "归档压缩包"
-        elif top_ext in [".exe", ".msi", ".dmg", ".pkg"]:
-            return "Installers" if is_en else "安装程序"
-        elif top_ext in [".iso", ".img"]:
-            return "OS_Images" if is_en else "系统镜像"
-        elif top_ext in [".py", ".js", ".ts", ".html", ".css", ".java", ".cpp", ".rs", ".go"]:
-            return "SourceCode" if is_en else "代码工程"
-        elif top_ext in [".log", ".tmp", ".dmp", ".dump"]:
-            return "Logs_Temp" if is_en else "日志与临时"
+        top_ext = cls._dominant_ext(items)
+        for exts, en_v, zh_v in (
+            ((".pdf", ".doc", ".docx", ".wps", ".odt", ".txt", ".md"), "Documents", "文档资料"),
+            ((".xls", ".xlsx", ".csv", ".et"), "Spreadsheets", "财务表格"),
+            ((".ppt", ".pptx", ".dps"), "Presentations", "演示汇报"),
+            ((".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg", ".psd", ".ai", ".cr2", ".arw"), "Media/Images", "媒体/图像设计"),
+            ((".mp4", ".mkv", ".avi", ".mov", ".flv"), "Media/Videos", "媒体/视频素材"),
+            ((".mp3", ".wav", ".flac", ".m4a"), "Media/Audio", "媒体/音频录音"),
+            ((".zip", ".rar", ".7z", ".tar", ".gz", ".bz2"), "Archives", "归档压缩包"),
+            ((".exe", ".msi", ".dmg", ".pkg"), "Installers", "安装程序"),
+            ((".iso", ".img"), "OS_Images", "系统镜像"),
+            ((".py", ".js", ".ts", ".html", ".css", ".java", ".cpp", ".rs", ".go"), "SourceCode", "代码工程"),
+            ((".log", ".tmp", ".dmp", ".dump"), "Logs_Temp", "日志与临时"),
+        ):
+            if top_ext in exts:
+                return en_v if is_en else zh_v
 
         return ""
 

@@ -356,9 +356,11 @@ class OverviewMetricCard(QFrame):
 
 
 class TopItemRow(QFrame):
-    """Clickable row inside Purrge's '上次扫描的大头' list card."""
+    """Clickable row inside Purrge's '上次扫描的大头' list card (with inline Archive & Delete actions)."""
 
-    item_clicked = Signal(int)  # target tab index in Review Workbench
+    item_clicked = Signal(int)      # target tab index in Review Workbench
+    archive_clicked = Signal(str)   # item absolute path
+    delete_clicked = Signal(str)    # item absolute path
 
     def __init__(
         self,
@@ -374,6 +376,7 @@ class TopItemRow(QFrame):
     ):
         super().__init__(parent)
         self._target_tab_idx = target_tab_idx
+        self._path_text = path_text
         self.setCursor(QCursor(Qt.PointingHandCursor))
         self.setObjectName("TopItemRow")
         border_bottom = "border-bottom: 1px solid #F1F1F5;" if show_divider else "border-bottom: none;"
@@ -388,8 +391,8 @@ class TopItemRow(QFrame):
         """)
 
         row = QHBoxLayout(self)
-        row.setContentsMargins(20, 14, 20, 14)
-        row.setSpacing(14)
+        row.setContentsMargins(20, 12, 18, 12)
+        row.setSpacing(12)
 
         # Left title + badge + path
         left_col = QVBoxLayout()
@@ -420,28 +423,53 @@ class TopItemRow(QFrame):
         home_dir = os.path.expanduser("~")
         if display_path and display_path.lower().startswith(home_dir.lower()):
             display_path = "~" + display_path[len(home_dir):]
-        if len(display_path) > 72:
-            display_path = display_path[:30] + " ... " + display_path[-36:]
+        if len(display_path) > 64:
+            display_path = display_path[:26] + " ... " + display_path[-32:]
 
         path_lbl = QLabel(display_path)
+        path_lbl.setToolTip(path_text)
         path_lbl.setStyleSheet("font-size: 12px; color: #8E8E96;")
 
         left_col.addLayout(title_line)
         left_col.addWidget(path_lbl)
         row.addLayout(left_col, 1)
 
-        # Right mini proportion bar + size
+        # Right mini proportion bar + size + inline Archive / Delete actions
         bar_color = "#F08328" if is_direct else "#F5C28B"
         mini_bar = MiniProgressBar(fill_color=bar_color, track_color="#EFEFF3", height=5)
-        mini_bar.setFixedWidth(112)
+        mini_bar.setFixedWidth(96)
         mini_bar.set_ratio(max(0.06, ratio))
         row.addWidget(mini_bar, 0, Qt.AlignVCenter)
 
         size_lbl = QLabel(_format_gb(size_bytes))
         size_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        size_lbl.setMinimumWidth(72)
+        size_lbl.setMinimumWidth(68)
         size_lbl.setStyleSheet("font-size: 13.5px; font-weight: 600; color: #18181B;")
         row.addWidget(size_lbl)
+
+        self.btn_archive = QPushButton("归档")
+        self.btn_archive.setCursor(QCursor(Qt.PointingHandCursor))
+        self.btn_archive.setFixedSize(48, 26)
+        self.btn_archive.setToolTip(f"安全归档并保留可回滚快照:\n{path_text}")
+        self.btn_archive.setStyleSheet(
+            "QPushButton { background-color: #ECFDF5; color: #15803D; border: 1px solid #BBF7D0; "
+            "border-radius: 6px; font-size: 11.5px; font-weight: 600; padding: 0 6px; }"
+            "QPushButton:hover { background-color: #DCFCE7; border-color: #86EFAC; }"
+        )
+        self.btn_archive.clicked.connect(lambda _=False, p=path_text: self.archive_clicked.emit(p))
+        row.addWidget(self.btn_archive, 0, Qt.AlignVCenter)
+
+        self.btn_delete = QPushButton("删除")
+        self.btn_delete.setCursor(QCursor(Qt.PointingHandCursor))
+        self.btn_delete.setFixedSize(48, 26)
+        self.btn_delete.setToolTip(f"安全清理（默认移入回收站）:\n{path_text}")
+        self.btn_delete.setStyleSheet(
+            "QPushButton { background-color: #FEF2F2; color: #DC2626; border: 1px solid #FECACA; "
+            "border-radius: 6px; font-size: 11.5px; font-weight: 600; padding: 0 6px; }"
+            "QPushButton:hover { background-color: #FEE2E2; border-color: #FCA5A5; }"
+        )
+        self.btn_delete.clicked.connect(lambda _=False, p=path_text: self.delete_clicked.emit(p))
+        row.addWidget(self.btn_delete, 0, Qt.AlignVCenter)
 
     def mouseReleaseEvent(self, event):
         if event.button() == Qt.LeftButton:
@@ -453,6 +481,8 @@ class TopReclaimableListCard(QWidget):
     """'上次扫描的大头' section header + white rounded list card."""
 
     open_review_requested = Signal(int)  # tab index
+    archive_item_requested = Signal(str) # item absolute path
+    delete_item_requested = Signal(str)  # item absolute path
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -466,7 +496,7 @@ class TopReclaimableListCard(QWidget):
         self.section_title = QLabel("上次扫描的大头")
         self.section_title.setStyleSheet("font-size: 14px; font-weight: 700; color: #18181B;")
 
-        self.hint_lbl = QLabel("点一项打开审查页，勾选后才会清理")
+        self.hint_lbl = QLabel("点一项打开审查页，或直接点击右侧「归档 / 删除」快捷治理")
         self.hint_lbl.setStyleSheet("font-size: 12px; color: #8E8E96;")
 
         self.open_all_btn = QPushButton("全部明细 →")
@@ -505,8 +535,11 @@ class TopReclaimableListCard(QWidget):
     def _clear_rows(self):
         while self.card_layout.count():
             child = self.card_layout.takeAt(0)
-            if child.widget():
-                child.widget().deleteLater()
+            w = child.widget()
+            if w is not None:
+                w.hide()
+                w.setParent(None)
+                w.deleteLater()
 
     def set_items(self, items: List[Dict[str, Any]]):
         self._clear_rows()
@@ -559,6 +592,8 @@ class TopReclaimableListCard(QWidget):
                 show_divider=(idx < len(display_items) - 1),
             )
             row.item_clicked.connect(self.open_review_requested.emit)
+            row.archive_clicked.connect(self.archive_item_requested.emit)
+            row.delete_clicked.connect(self.delete_item_requested.emit)
             self.card_layout.addWidget(row)
 
 

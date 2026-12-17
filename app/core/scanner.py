@@ -174,70 +174,35 @@ class DirectoryScanTask(BaseScanTask):
                 category_bytes[cat] += f_size
                 category_counts[cat] += 1
 
+                subpath = asset.target_subpath or ""
+                finfo = {
+                    "name": asset.name, "path": asset.path, "size": f_size, "category": cat,
+                    "mtime": asset.mtime, "ext": "" if asset.is_collective else asset.ext,
+                    "scan_root": asset.scan_root or self.target_paths[0],
+                    "umbrella_anchor": asset.umbrella_anchor, "is_snapshot_backup": asset.is_snapshot_backup,
+                    "target_subpath": subpath, "suggested_archive_path": f"{cat}/{subpath}" if subpath else "",
+                    "metadata": asset.metadata, "normalized_name": asset.normalized_name,
+                }
                 if asset.is_collective:
                     c_tag = asset.collective_type or "实体集体"
-                    resolved_tag = asset.tag or f"原子保全 ({c_tag})"
-                    resolved_phase = (
-                        "阶段一AI逐层已裁决 (原子保全)"
-                        if (asset.tag and "AI实时裁决" in asset.tag)
-                        else "阶段一已归类 (原子保全)"
-                    )
-                    subpath = asset.target_subpath or ""
-                    finfo = {
-                        "name": asset.name,
-                        "path": asset.path,
-                        "size": f_size,
+                    finfo.update({
                         "file_count": f_files,
-                        "category": cat,
-                        "mtime": asset.mtime,
-                        "ext": "",
-                        "scan_root": asset.scan_root or self.target_paths[0],
-                        "tag": resolved_tag,
+                        "tag": asset.tag or f"原子保全 ({c_tag})",
                         "reason": asset.reason or "检测为不可拆分原子实体集体，整盘保全",
-                        "phase_status": resolved_phase,
+                        "phase_status": "阶段一AI逐层已裁决 (原子保全)" if (asset.tag and "AI实时裁决" in asset.tag) else "阶段一已归类 (原子保全)",
                         "is_directory_collective": True,
                         "collective_info": asset.collective_info,
-                        "umbrella_anchor": asset.umbrella_anchor,
-                        "is_snapshot_backup": asset.is_snapshot_backup,
-                        "target_subpath": subpath,
-                        "suggested_archive_path": f"{cat}/{subpath}" if subpath else "",
-                        "metadata": asset.metadata,
-                        "normalized_name": asset.normalized_name,
-                    }
+                    })
                 else:
                     heuristic = get_heuristic_redundant_tag(asset.path, asset.name, f_size)
-                    f_tag = heuristic[0] if heuristic else (asset.tag or "独立资产项")
-                    f_reason = heuristic[1] if heuristic else (asset.reason or f"标准{cat}单项文件")
-                    f_phase = f"规则识别 ({heuristic[0]})" if heuristic else "阶段一已归类"
-                    f_is_rec = heuristic[2] if (heuristic and len(heuristic) > 2) else False
-
-                    # 同源同宿免误判：若属于备份大抽屉快照，豁免冗余归档包
                     if asset.is_snapshot_backup:
-                        f_tag = "备份快照资产"
-                        f_reason = "属于历史备份大抽屉归档资产，免除冗余误判"
-                        f_phase = "阶段一已归类 (同源同宿保全)"
-                        f_is_rec = False
-
-                    subpath = asset.target_subpath or ""
-                    finfo = {
-                        "name": asset.name,
-                        "path": asset.path,
-                        "size": f_size,
-                        "category": cat,
-                        "mtime": asset.mtime,
-                        "ext": asset.ext,
-                        "scan_root": asset.scan_root or self.target_paths[0],
-                        "tag": f_tag,
-                        "reason": f_reason,
-                        "phase_status": f_phase,
-                        "is_recommended": f_is_rec,
-                        "umbrella_anchor": asset.umbrella_anchor,
-                        "is_snapshot_backup": asset.is_snapshot_backup,
-                        "target_subpath": subpath,
-                        "suggested_archive_path": f"{cat}/{subpath}" if subpath else "",
-                        "metadata": asset.metadata,
-                        "normalized_name": asset.normalized_name,
-                    }
+                        f_tag, f_reason, f_phase, f_is_rec = "备份快照资产", "属于历史备份大抽屉归档资产，免除冗余误判", "阶段一已归类 (同源同宿保全)", False
+                    elif heuristic:
+                        f_tag, f_reason, f_phase = heuristic[0], heuristic[1], f"规则识别 ({heuristic[0]})"
+                        f_is_rec = heuristic[2] if len(heuristic) > 2 else False
+                    else:
+                        f_tag, f_reason, f_phase, f_is_rec = asset.tag or "独立资产项", asset.reason or f"标准{cat}单项文件", "阶段一已归类", False
+                    finfo.update({"tag": f_tag, "reason": f_reason, "phase_status": f_phase, "is_recommended": f_is_rec})
 
                 # 严格门槛：>= min_top_file_size (300MB) 入选 Top 100
                 if f_size >= self.min_top_file_size:
@@ -456,100 +421,97 @@ class AggregateTask(BaseScanTask):
 
     def run(self):
         try:
-            redundant_list = []
+            from app.core.offline_rules import (
+                get_running_processes,
+                evaluate_offline_governance,
+                is_protected_user_or_system_path,
+            )
+
+            running_procs = get_running_processes()
+            now_ts = time.time()
+            redundant_list: List[Dict[str, Any]] = []
             reclaimable_bytes = 0
-            
+            optional_decide_bytes = 0
+
+            def _make_redundant(finfo, tag, reason, phase_status, tier, risk, is_dup=False, dup_gid="", is_dup_copy=False, is_rec=False, **extra):
+                entry = {
+                    "name": finfo["name"], "path": finfo["path"], "size": finfo["size"],
+                    "category": finfo["category"], "ext": finfo["ext"], "mtime": finfo["mtime"],
+                    "scan_root": finfo.get("scan_root", ""), "tag": tag, "reason": reason,
+                    "is_duplicate": is_dup, "duplicate_group_id": dup_gid,
+                    "is_duplicate_copy": is_dup_copy, "is_recommended": is_rec,
+                    "governance_tier": tier, "risk_level": risk, "phase_status": phase_status,
+                }
+                entry.update(extra)
+                return entry
+
             for i, finfo in enumerate(self.all_scanned_files):
-                if not self.check_pause_cancel(): return
+                if not self.check_pause_cancel():
+                    return
                 fpath = finfo["path"]
                 is_collective = finfo.get("is_directory_collective", False)
                 dup_info = self.file_to_duplicate_group.get(fpath)
-                heuristic = get_heuristic_redundant_tag(fpath, finfo.get("name"), finfo.get("size", 0))
-                
+                heuristic = get_heuristic_redundant_tag(fpath, finfo.get("name"), finfo.get("size", 0), running_procs=running_procs)
                 is_duplicate = dup_info is not None
-                is_duplicate_copy = (dup_info is not None and not dup_info["is_original"])
+                is_duplicate_copy = is_duplicate and not dup_info["is_original"]
+                is_protected = is_protected_user_or_system_path(fpath)
 
-                # 集体防撕裂保护：如果是原子实体集体（如软件目录、工程包、业务实体）
                 if is_collective:
                     c_info = finfo.get("collective_info") or {}
-                    # 1. 检查是否为重复软件/实体集体
-                    if is_duplicate_copy:
-                        tag = "重复软件/集体副本"
-                        reason = f"与独立集体相同 ({dup_info['group_id']})"
-                        redundant_list.append({
-                            "name": finfo["name"], "path": fpath, "size": finfo["size"],
-                            "file_count": finfo.get("file_count", 1),
-                            "category": finfo["category"], "ext": finfo["ext"], "mtime": finfo["mtime"],
-                            "scan_root": finfo.get("scan_root", ""),
-                            "tag": tag, "reason": reason, "is_duplicate": True,
-                            "duplicate_group_id": dup_info["group_id"],
-                            "is_duplicate_copy": True, "is_recommended": False,
-                            "is_directory_collective": True,
-                            "collective_info": c_info,
-                            "phase_status": "哈希已确认 (实体集体)"
-                        })
-                    elif is_duplicate:
-                        tag = "重复原件 (集体基准)"
-                        reason = f"作为查重基准源 ({dup_info['group_id']})"
-                        redundant_list.append({
-                            "name": finfo["name"], "path": fpath, "size": finfo["size"],
-                            "file_count": finfo.get("file_count", 1),
-                            "category": finfo["category"], "ext": finfo["ext"], "mtime": finfo["mtime"],
-                            "scan_root": finfo.get("scan_root", ""),
-                            "tag": tag, "reason": reason, "is_duplicate": True,
-                            "duplicate_group_id": dup_info["group_id"],
-                            "is_duplicate_copy": False, "is_recommended": False,
-                            "is_directory_collective": True,
-                            "collective_info": c_info,
-                            "phase_status": "哈希已确认 (集体原件)"
-                        })
-
-                    # 2. 检查集体是否本身为可释放的缓存或临时目录 (如 npm-cache, pip-cache, Temp, caches)
-                    is_cache_collective = (
-                        c_info.get("is_cache") is True
-                        or "缓存" in finfo["category"]
-                        or "Temp" in finfo["category"]
-                        or (heuristic is not None and heuristic[0] in ["安全可清理", "临时与日志", "冗余归档包"])
+                    ev = evaluate_offline_governance(
+                        file_path=fpath, name=finfo.get("name", ""), size=int(finfo.get("size", 0)),
+                        mtime=float(finfo.get("mtime", 0.0)), is_collective=True,
+                        collective_info=c_info, running_procs=running_procs, now=now_ts,
                     )
-                    if is_cache_collective and not is_duplicate:
-                        c_tag = "安全可清理 (缓存整体)" if c_info.get("risk_level") == "低风险" else "临时运行缓存 (建议确认)"
-                        c_reason = c_info.get("reason") or (heuristic[1] if heuristic else "检测为应用或依赖临时缓存目录整体")
-                        is_rec = (c_info.get("risk_level") == "低风险")
-                        redundant_list.append({
-                            "name": finfo["name"], "path": fpath, "size": finfo["size"],
-                            "file_count": finfo.get("file_count", 1),
-                            "category": finfo["category"], "ext": finfo["ext"], "mtime": finfo["mtime"],
-                            "scan_root": finfo.get("scan_root", ""),
-                            "tag": c_tag, "reason": c_reason, "is_duplicate": False,
-                            "duplicate_group_id": "",
-                            "is_duplicate_copy": False, "is_recommended": is_rec,
-                            "is_directory_collective": True,
-                            "collective_info": c_info,
-                            "phase_status": "规则识别 (缓存集体)"
-                        })
+                    finfo.update({"governance_tier": ev["tier"], "days_since_used": ev["days_since_used"], "running_apps": ev["running_apps"], "protected": ev["protected"]})
+                    coll_extra = {"file_count": finfo.get("file_count", 1), "is_directory_collective": True, "collective_info": c_info, "days_since_used": ev["days_since_used"], "running_apps": ev["running_apps"]}
+
+                    if is_duplicate_copy and not ev["protected"]:
+                        redundant_list.append(_make_redundant(finfo, "重复软件/集体副本", f"与独立集体相同 ({dup_info['group_id']})", "哈希已确认 (实体集体)", "optional", "中风险", True, dup_info["group_id"], True, False, **coll_extra))
+                        optional_decide_bytes += finfo["size"]
+                    elif is_duplicate:
+                        redundant_list.append(_make_redundant(finfo, "重复原件 (集体基准)", f"作为查重基准源 ({dup_info['group_id']})", "哈希已确认 (集体原件)", "keep", "高风险", True, dup_info["group_id"], False, False, **coll_extra))
+
+                    is_cache = (
+                        not ev["protected"] and ev["tier"] != "keep" and (
+                            c_info.get("is_cache") is True or ev.get("regenerable") is True
+                            or "缓存" in finfo["category"] or "Temp" in finfo["category"]
+                            or (heuristic is not None and heuristic[0] in ("安全可清理", "需你决定 (依赖缓存)", "临时与日志", "冗余归档包"))
+                        )
+                    )
+                    if is_cache and not is_duplicate:
+                        is_rec = (ev["tier"] == "primary") or (c_info.get("risk_level") == "低风险" and ev["tier"] != "optional")
+                        c_tag = "安全可清理 (缓存整体)" if is_rec else ("需你决定 (依赖缓存)" if ev["tier"] == "optional" else "临时运行缓存 (建议确认)")
+                        c_reason = ev["reason"] or c_info.get("reason") or (heuristic[1] if heuristic else "检测为应用或依赖临时缓存目录整体")
+                        redundant_list.append(_make_redundant(
+                            finfo, c_tag, c_reason,
+                            "离线规则定档 (首要清理)" if is_rec else "离线规则定档 (需你决定)",
+                            "primary" if is_rec else "optional", "低风险" if is_rec else "中风险",
+                            is_rec=is_rec, regenerable=bool(ev.get("regenerable", True)), **coll_extra,
+                        ))
                         if is_rec:
                             reclaimable_bytes += finfo["size"]
+                        else:
+                            optional_decide_bytes += finfo["size"]
+                    elif ev["tier"] == "optional" and not is_duplicate and finfo["size"] >= 300 * 1024 * 1024:
+                        optional_decide_bytes += finfo["size"]
                     continue
-                
+
                 if is_duplicate or heuristic is not None:
                     tag = "重复副本" if is_duplicate_copy else ("重复原件" if is_duplicate else heuristic[0])
-                    reason = f"与同组副本相同 ({dup_info['group_id']})" if is_duplicate_copy else (
-                        f"作为查重基准源 ({dup_info['group_id']})" if is_duplicate else heuristic[1]
-                    )
-                    heuristic_rec = heuristic[2] if (heuristic and len(heuristic) > 2) else (heuristic is not None and heuristic[0] in ["安全可清理", "临时与日志", "冗余归档包", "软件安装程序", "已解压冗余归档包", "同步与历史副本"])
-                    is_recommended = is_duplicate_copy or (heuristic_rec and not is_duplicate)
-                    
-                    redundant_list.append({
-                        "name": finfo["name"], "path": fpath, "size": finfo["size"],
-                        "category": finfo["category"], "ext": finfo["ext"], "mtime": finfo["mtime"],
-                        "scan_root": finfo.get("scan_root", ""),
-                        "tag": tag, "reason": reason, "is_duplicate": is_duplicate,
-                        "duplicate_group_id": dup_info["group_id"] if dup_info else "",
-                        "is_duplicate_copy": is_duplicate_copy, "is_recommended": is_recommended,
-                        "phase_status": "哈希已确认" if is_duplicate else f"规则识别 ({tag})"
-                    })
-                    if is_recommended:
+                    reason = f"与同组副本相同 ({dup_info['group_id']})" if is_duplicate_copy else (f"作为查重基准源 ({dup_info['group_id']})" if is_duplicate else heuristic[1])
+                    h_rec = heuristic[2] if (heuristic and len(heuristic) > 2) else (heuristic is not None and heuristic[0] in ("安全可清理", "临时与日志", "冗余归档包", "软件安装程序", "已解压冗余归档包", "同步与历史副本"))
+                    is_rec = (not is_protected) and (is_duplicate_copy or (h_rec and not is_duplicate))
+                    g_tier = "keep" if (is_protected or (is_duplicate and not is_duplicate_copy)) else ("primary" if is_rec else "optional")
+                    redundant_list.append(_make_redundant(
+                        finfo, tag, reason, "哈希已确认" if is_duplicate else f"规则识别 ({tag})",
+                        g_tier, "高风险" if g_tier == "keep" else ("低风险" if g_tier == "primary" else "中风险"),
+                        is_duplicate, dup_info["group_id"] if dup_info else "", is_duplicate_copy, is_rec, protected=is_protected,
+                    ))
+                    if is_rec:
                         reclaimable_bytes += finfo["size"]
+                    elif g_tier == "optional":
+                        optional_decide_bytes += finfo["size"]
 
                 if i % 2000 == 0:
                     time.sleep(0.001)
@@ -573,6 +535,7 @@ class AggregateTask(BaseScanTask):
                 "duplicate_groups_count": len(self.duplicate_groups),
                 "duplicate_wasted_bytes": sum(g[0]["size"] * (len(g)-1) for g in self.duplicate_groups.values()) if self.duplicate_groups else 0,
                 "reclaimable_bytes": reclaimable_bytes,
+                "optional_decide_bytes": optional_decide_bytes,
                 "cache_hits": self.cache_hits
             })
         except Exception as e:

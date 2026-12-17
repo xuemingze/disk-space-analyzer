@@ -592,3 +592,252 @@ def test_all_scan_modules_unified_to_bfs_ai_and_quick_organize_has_progress_bar(
     assert page.exec_progress_bar.value() == 64
     assert "桌面清理" in page.lbl_exec_status.text()
     page.close()
+
+
+def test_offline_rules_protection_exemption_and_running_process_awareness(tmp_path):
+    """验证对标 Purrge 升级后的离线兜底引擎：双向保护与精准豁免、三档定档、活跃进程提示、版本库保留与闲置天数。"""
+    import time
+    from app.core.offline_rules import (
+        is_protected_user_or_system_path,
+        evaluate_offline_governance,
+    )
+
+    home = os.path.expanduser("~")
+    local_app = os.environ.get("LOCALAPPDATA", os.path.join(home, "AppData", "Local"))
+
+    # 1. 高敏凭据 / AI模型 / 剪辑草稿 / Docker WSL 永久保护
+    for prot_path in (
+        os.path.join(home, ".ssh", "id_rsa"),
+        os.path.join(home, ".ollama", "models"),
+        os.path.join(home, ".cache", "huggingface", "hub"),
+        os.path.join(local_app, "JianyingPro", "User Data", "Projects", "MyVideo"),
+        os.path.join(local_app, "Docker", "wsl", "data"),
+    ):
+        assert is_protected_user_or_system_path(prot_path) is True, f"应受保护: {prot_path}"
+        ev = evaluate_offline_governance(prot_path, running_procs=set())
+        assert ev["tier"] == "keep" and ev["is_recommended"] is False
+
+    # 2. 精准豁免放行 Edge Cache，且命中活跃进程提醒
+    edge_cache = os.path.join(local_app, "Microsoft", "Edge", "User Data", "Default", "Cache")
+    assert is_protected_user_or_system_path(edge_cache) is False
+    ev_edge = evaluate_offline_governance(edge_cache, running_procs={"msedge.exe", "msedge"})
+    assert ev_edge["tier"] == "primary" and ev_edge["is_recommended"] is True
+    assert "msedge.exe" in ev_edge["running_apps"]
+    assert "正在运行" in ev_edge["reason"]
+
+    # 3. 共享依赖仓库 (pnpm/store, ms-playwright) 定档 optional（绝不直接自动推荐清理）
+    pnpm_store = os.path.join(local_app, "pnpm", "store")
+    ev_pnpm = evaluate_offline_governance(pnpm_store, running_procs=set())
+    assert ev_pnpm["tier"] == "optional" and ev_pnpm["is_recommended"] is False
+
+    # 4. 版本库强制 keep；近 30 天活跃合集 keep；闲置 60 天合集 optional 并标注天数
+    git_dir = tmp_path / "ActiveRepo"
+    (git_dir / ".git").mkdir(parents=True)
+    ev_git = evaluate_offline_governance(str(git_dir), is_collective=True, running_procs=set())
+    assert ev_git["tier"] == "keep" and "版本库" in ev_git["reason"]
+
+    now = time.time()
+    recent_dir = tmp_path / "RecentTool"
+    recent_dir.mkdir()
+    ev_recent = evaluate_offline_governance(str(recent_dir), is_collective=True, mtime=now - 5 * 86400, running_procs=set(), now=now)
+    assert ev_recent["tier"] == "keep"
+
+    old_dir = tmp_path / "OldArchivePack"
+    old_dir.mkdir()
+    old_ts = now - 65 * 86400
+    os.utime(str(old_dir), (old_ts, old_ts))
+    ev_old = evaluate_offline_governance(str(old_dir), is_collective=True, mtime=old_ts, running_procs=set(), now=now)
+    assert ev_old["tier"] == "optional" and "已闲置 65 天" in ev_old["reason"]
+
+
+def test_delete_worker_skips_directory_changed_since_scan(tmp_path):
+    """验证 DeleteWorker 删前目录内容指纹校验：扫描后被修改的非缓存目录自动跳过防误删。"""
+    from app.core.offline_rules import compute_tree_fingerprint
+    from app.core.cleaner import DeleteWorker
+
+    app = QApplication.instance() or QApplication(sys.argv)
+    target_dir = tmp_path / "UserExportFolder"
+    target_dir.mkdir()
+    (target_dir / "draft.txt").write_text("v1", encoding="utf-8")
+
+    # 扫描时记录目录指纹
+    fp_at_scan = compute_tree_fingerprint(str(target_dir))
+    assert fp_at_scan is not None
+
+    # 模拟扫描后用户在目录内写入新文件
+    (target_dir / "new_important.docx").write_text("important", encoding="utf-8")
+
+    worker = DeleteWorker(
+        [str(target_dir)],
+        to_recycle_bin=False,
+        expected_fingerprints={str(target_dir): fp_at_scan},
+    )
+    results = []
+    worker.finished_signal.connect(lambda ok, s: results.append((ok, s)))
+    worker.run()
+
+    assert target_dir.exists(), "发生新改动的目录绝不可被删除"
+    assert results and results[0][1]["skipped_changed_count"] == 1
+    assert "发生过新改动" in results[0][1]["errors"][0]["error"]
+
+
+def test_large_table_populate_is_non_blocking_and_programdata_protected():
+    """验证 50,000 行大表装填耗时 < 1.5s（杜绝 C 盘扫描后 Not Responding），且 ProgramData 与全局 npm 不误标可直接清理。"""
+    import time
+    from PySide6.QtWidgets import QHeaderView
+    from app.ui.components.data_table import FileDataGridWidget
+    from app.ui.components.overview_widgets import TopReclaimableListCard
+    from app.core.offline_rules import is_protected_user_or_system_path, evaluate_offline_governance
+
+    app = QApplication.instance() or QApplication(sys.argv)
+
+    # 1. 50,000 行大表加载性能验证（无 ResizeToContents 全表测量冻结）
+    grid = FileDataGridWidget(is_selectable=True)
+    header = grid.table_view.horizontalHeader()
+    for col in range(1, 10):
+        assert header.sectionResizeMode(col) != QHeaderView.ResizeToContents
+
+    big_rows = [
+        {
+            "name": f"asset_{i:05d}.bin",
+            "path": f"C:\\Data\\folder_{i % 100}\\asset_{i:05d}.bin",
+            "size": (i % 500 + 1) * 1024,
+            "category": "其他与通用文件 (Misc & General)",
+            "mtime": 1700000000.0,
+            "tag": "独立资产项",
+            "phase_status": "阶段一已归类",
+            "is_recommended": False,
+        }
+        for i in range(50000)
+    ]
+    t0 = time.perf_counter()
+    grid.populate_data(big_rows, 50000 * 256 * 1024)
+    elapsed = time.perf_counter() - t0
+    assert elapsed < 1.5, f"50,000 行大表装填耗时过长 ({elapsed:.2f}s)，存在 UI 卡死风险"
+    grid.close()
+
+    # 2. ProgramData (Windows Search / 游戏全局数据) 与 AppData\Roaming\npm 保护验证
+    assert is_protected_user_or_system_path(r"C:\ProgramData\Microsoft\Search") is True
+    assert is_protected_user_or_system_path(r"C:\ProgramData\Hogwarts Legacy") is True
+    ev_search = evaluate_offline_governance(r"C:\ProgramData\Microsoft\Search", running_procs=set())
+    assert ev_search["tier"] == "keep" and ev_search["is_recommended"] is False
+
+    # 3. 概览「上次扫描的大头」每行具备「归档」与「删除」快捷按钮并正确触发信号
+    card = TopReclaimableListCard()
+    archived_paths = []
+    deleted_paths = []
+    card.archive_item_requested.connect(archived_paths.append)
+    card.delete_item_requested.connect(deleted_paths.append)
+    card.set_items([
+        {"name": "uv-cache", "path": r"C:\Users\Demo\AppData\Local\uv\cache", "size": 7 * 1024**3, "is_recommended": True}
+    ])
+    row_widget = card.card_layout.itemAt(0).widget()
+    assert hasattr(row_widget, "btn_archive") and hasattr(row_widget, "btn_delete")
+    row_widget.btn_archive.click()
+    row_widget.btn_delete.click()
+    assert archived_paths == [r"C:\Users\Demo\AppData\Local\uv\cache"]
+    assert deleted_paths == [r"C:\Users\Demo\AppData\Local\uv\cache"]
+    card.close()
+
+
+def test_cleanup_review_three_tiers_explanations_subfilter_and_whitelist():
+    """验证三档分层「清理审查」视图：首要清理默认勾选、需你决定子筛选(全部/缓存/大文件)、不推荐清理不可勾选及白名单实时移转。"""
+    from app.ui.components.cleanup_review_widget import CleanupReviewWidget
+
+    app = QApplication.instance() or QApplication(sys.argv)
+    widget = CleanupReviewWidget()
+    scan_res = {
+        "timestamp": "12/15 14:04",
+        "redundant_files": [
+            {
+                "name": "uv 缓存",
+                "path": r"C:\Users\Demo\AppData\Local\uv\cache",
+                "size": int(7.5 * 1024**3),
+                "category": "代码项目与依赖 (Dev & Code)",
+                "governance_tier": "primary",
+                "regenerable": True,
+                "is_recommended": True,
+                "reason": "Python 包缓存，下次安装会重新下载",
+            },
+            {
+                "name": "Edge 浏览器缓存",
+                "path": r"C:\Users\Demo\AppData\Local\Microsoft\Edge\User Data\Default\Cache",
+                "size": 393 * 1024**2,
+                "category": "系统运行与临时缓存 (System & Temp)",
+                "governance_tier": "primary",
+                "regenerable": True,
+                "is_recommended": True,
+                "running_apps": ["msedge.exe"],
+                "reason": "网页缓存，删除后自动重建（⚠️ 检测到 msedge.exe 正在运行，建议先退出再清理）",
+            },
+            {
+                "name": "Puppeteer 浏览器",
+                "path": r"C:\Users\Demo\.cache\puppeteer",
+                "size": 616 * 1024**2,
+                "category": "代码项目与依赖 (Dev & Code)",
+                "governance_tier": "optional",
+                "regenerable": True,
+                "is_recommended": False,
+                "reason": "自动化用的浏览器，需要时会重新下载",
+            },
+        ],
+        "top_100_files": [
+            {
+                "name": "2026-11-24-10-48-19.mkv",
+                "path": r"C:\Users\Demo\Pictures\2026-11-24-10-48-19.mkv",
+                "size": 573 * 1024**2,
+                "ext": ".mkv",
+                "category": "音视频与多媒体 (Media & Videos)",
+                "governance_tier": "optional",
+                "days_since_used": 20,
+                "reason": "用户文件，请确认不再需要后再删除",
+            }
+        ],
+        "all_scanned_files": [
+            {
+                "name": "Search",
+                "path": r"C:\ProgramData\Microsoft\Search",
+                "size": int(1.2 * 1024**3),
+                "is_directory_collective": True,
+                "governance_tier": "keep",
+                "protected": True,
+                "reason": "Windows 搜索索引受保护目录，删除会影响系统检索",
+            }
+        ],
+    }
+
+    widget.populate_from_scan_result(scan_res, drive_root="C:\\", judged_by="按规则判断")
+
+    # 1. 三档数量与默认勾选状态（仅首要清理默认勾选，需你决定/不推荐清理不默认勾选）
+    assert len(widget._tier_items["primary"]) == 2
+    assert len(widget._tier_items["optional"]) == 2
+    assert len(widget._tier_items["keep"]) == 1
+    assert len(widget.checked_paths) == 2
+    assert r"C:\Users\Demo\AppData\Local\uv\cache" in widget.checked_paths
+    assert r"C:\Users\Demo\.cache\puppeteer" not in widget.checked_paths
+    assert r"C:\ProgramData\Microsoft\Search" not in widget.checked_paths
+
+    # 2. 每行均呈现清晰的删除解释
+    uv_row = widget.sec_primary._rows[r"C:\Users\Demo\AppData\Local\uv\cache"]
+    assert "Python 包缓存" in uv_row.lbl_explanation.text()
+
+    # 3. 需你决定子筛选（全部 / 缓存 / 大文件）
+    widget.sec_optional.set_subfilter("cache")
+    assert len(widget.sec_optional._rows) == 1
+    assert r"C:\Users\Demo\.cache\puppeteer" in widget.sec_optional._rows
+    widget.sec_optional.set_subfilter("large")
+    assert len(widget.sec_optional._rows) == 1
+    assert r"C:\Users\Demo\Pictures\2026-11-24-10-48-19.mkv" in widget.sec_optional._rows
+    widget.sec_optional.set_subfilter("all")
+    assert len(widget.sec_optional._rows) == 2
+
+    # 4. 加入白名单立即从首要清理移入「不推荐清理」并取消勾选
+    wl_captured = []
+    widget.whitelist_added_signal.connect(wl_captured.append)
+    widget._on_whitelist_requested(r"C:\Users\Demo\AppData\Local\uv\cache")
+    assert wl_captured == [r"C:\Users\Demo\AppData\Local\uv\cache"]
+    assert len(widget._tier_items["primary"]) == 1
+    assert len(widget._tier_items["keep"]) == 2
+    assert r"C:\Users\Demo\AppData\Local\uv\cache" not in widget.checked_paths
+
+    widget.close()
