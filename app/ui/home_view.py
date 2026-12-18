@@ -116,6 +116,7 @@ class HomeView(QWidget):
     navigate_to_organizer = Signal(str)
     navigate_to_settings = Signal()
     disk_summary_updated = Signal(str, object)
+    migration_completed = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -1052,8 +1053,14 @@ class HomeView(QWidget):
     def _get_selected_action_paths(self) -> List[str]:
         return self.cleanup_review_widget.get_checked_paths() if self._is_cleanup_review_active() else self.get_active_table().get_checked_paths()
 
+    def _on_organize_migration_completed(self, paths: List[str]):
+        if paths:
+            self._remove_paths_from_all_views(paths, sync_scan_result=True)
+        self.migration_completed.emit()
+
     def _open_organize_preview(self, classified_results: List[Dict[str, Any]], dest_root: str):
         dlg = OrganizePreviewDialog(classification_items=classified_results, destination_root=dest_root, parent=self)
+        dlg.migration_completed.connect(self._on_organize_migration_completed)
         if dlg.exec():
             processed_paths = getattr(dlg, "last_summary", {}).get("success_paths") or [
                 it["original_path"] for it in getattr(dlg, "last_summary", {}).get("items", []) if "original_path" in it
@@ -1959,7 +1966,7 @@ class HomeView(QWidget):
             self.tabs.setTabText(2, f"🔄 重复资产明细 (哈希确认) [{self.duplicate_table.source_model.rowCount()}]")
             cr_idx = self.tabs.indexOf(self.cleanup_review_widget)
             if cr_idx >= 0:
-                cr_cnt = len(self.cleanup_review_widget._tier_items["primary"]) + len(self.cleanup_review_widget._tier_items["decision"])
+                cr_cnt = len(self.cleanup_review_widget._tier_items.get("primary", [])) + len(self.cleanup_review_widget._tier_items.get("optional", []))
                 self.tabs.setTabText(cr_idx, f"🧹 清理审查 [{cr_cnt}]")
 
         msg = (

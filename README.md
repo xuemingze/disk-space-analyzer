@@ -1,7 +1,7 @@
 # 🚀 Disk Space Panorama Analyzer & AI Smart Governance System
 
 [![Platform: Windows](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20(64--bit)-blueviolet.svg)](https://www.microsoft.com/windows)
-[![Release: v2.0.8](https://img.shields.io/badge/Release-v2.0.8-orange.svg)](https://github.com/xuemingze/disk-space-analyzer/releases/latest)
+[![Release: v2.0.9](https://img.shields.io/badge/Release-v2.0.9-orange.svg)](https://github.com/xuemingze/disk-space-analyzer/releases/latest)
 [![AI Engine: BFS AI Adjudication](https://img.shields.io/badge/AI%20Engine-BFS%20Level--by--Level-F08328.svg)](#️-ai-llm-api-configuration-essential-since-v205)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![GUI: PySide6 / Qt6](https://img.shields.io/badge/GUI-Warm%20Light%20Qt6-blue.svg)](https://pypi.org/project/PySide6/)
@@ -20,7 +20,16 @@
 
 ---
 
-## ✨ What's New in v2.0.8
+## ✨ What's New in v2.0.9
+
+- **⚡ Real-Time Sync Across Migration, Home & Archive Center**:
+  - Migrating folders from **Organize Preview** (`🚚 迁移所选`) immediately removes migrated entries/sub-items from Overview tables and syncs **Data Migration** & **Migration Records** in real time.
+  - Added generation-guarded scanning (`_scan_gen`) in `AppDataMigrationPanel` so stale background size calculations never overwrite post-migration states.
+- **🔄 Archive Rollback Real-Time Refresh & Clean Snapshot Pruning**:
+  - **Archive Center** now hides already-rolled-back items in the detail tree, shows only rollbackable items, and refreshes both left/right panels immediately after rollback or snapshot deletion.
+  - **One-Click Clean Useless Snapshots** now also cleans `FULL_ROLLEDBACK` and `0 rollbackable` snapshots; fixed `KeyError: 'decision'` crash in `on_home_archive_finished`.
+
+### Highlights from v2.0.8
 
 - **🔗 NTFS Junction Data Migration & App Data Split**:
   - Added a standalone **Data Migration (`数据迁移`)** top-level sidebar workflow with **Data Migration** and **Migration Records (`迁移记录`)** sub-pages.
@@ -40,8 +49,8 @@ No Python installation or external dependencies required:
 
 | Package Type | Highlights & Best For | Download |
 | :--- | :--- | :---: |
-| **`DiskSpaceAnalyzer-2.0.8-win64-portable.zip`** | **⭐ Recommended (Portable Zip)**. Extract anywhere and run `DiskSpaceAnalyzer.exe` with zero system clutter. | [⬇️ Download v2.0.8 Portable Zip](https://github.com/xuemingze/disk-space-analyzer/releases/latest/download/DiskSpaceAnalyzer-2.0.8-win64-portable.zip) |
-| **`DiskSpaceAnalyzer-2.0.8-win64.exe`** | **Single-File Executable**. Zero-extraction standalone Windows binary. | [⬇️ Download v2.0.8 Single EXE](https://github.com/xuemingze/disk-space-analyzer/releases/latest/download/DiskSpaceAnalyzer-2.0.8-win64.exe) |
+| **`DiskSpaceAnalyzer-2.0.9-win64-portable.zip`** | **⭐ Recommended (Portable Zip)**. Extract anywhere and run `DiskSpaceAnalyzer.exe` with zero system clutter. | [⬇️ Download v2.0.9 Portable Zip](https://github.com/xuemingze/disk-space-analyzer/releases/latest/download/DiskSpaceAnalyzer-2.0.9-win64-portable.zip) |
+| **`DiskSpaceAnalyzer-2.0.9-win64.exe`** | **Single-File Executable**. Zero-extraction standalone Windows binary. | [⬇️ Download v2.0.9 Single EXE](https://github.com/xuemingze/disk-space-analyzer/releases/latest/download/DiskSpaceAnalyzer-2.0.9-win64.exe) |
 
 * 🖥️ **OS Support**: Windows 10 / 11 (64-bit);
 * 🔑 **First-Run Setup**: Open **⚙️ Settings** on the left sidebar and enter an OpenAI-compatible AI API (DeepSeek, MiniMax, Qwen, OpenAI, or local Ollama) to unlock v2.0.5's full **BFS Level-by-Level AI Collective Adjudication**;

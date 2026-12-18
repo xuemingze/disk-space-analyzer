@@ -122,6 +122,8 @@ class OrganizePreviewDialog(QDialog):
     """
     AI 归档计划预览、目录树层级审核与安全确认执行向导 (QTreeWidget 目录视图)
     """
+    migration_completed = Signal(list)
+
     def __init__(
         self,
         classification_items: List[Dict[str, Any]], # 传入目录聚合单元列表 (由 AppDetector.group_files_by_parent_or_tool 或 AIService 生成)
@@ -942,7 +944,7 @@ class OrganizePreviewDialog(QDialog):
 
         check_locks = bool(app_config.get("migration.check_locks", default=True))
         use_recycle = bool(app_config.get("migration.use_recycle_bin", default=True))
-        ok_items, errs = [], []
+        ok_items, migrated_paths, errs = [], [], []
         for top_item, grp, orig_root in selected_dirs:
             res = JunctionMigrator.migrate_directory(
                 source_path=orig_root, dest_root=dest_root,
@@ -951,13 +953,20 @@ class OrganizePreviewDialog(QDialog):
             )
             if res.get("ok"):
                 ok_items.append(top_item)
+                migrated_paths.append(orig_root)
+                for sub in grp.get("sub_items") or []:
+                    sp = sub.get("source_path") or sub.get("path")
+                    if sp:
+                        migrated_paths.append(str(sp))
             else:
                 errs.append(f"{os.path.basename(orig_root)}: {res.get('error')}")
         for it in ok_items:
             idx = self.tree.indexOfTopLevelItem(it)
             if idx >= 0:
                 self.tree.takeTopLevelItem(idx)
-        self._update_stats()
+        self.update_stats()
+        if migrated_paths:
+            self.migration_completed.emit(migrated_paths)
         if errs:
             QMessageBox.warning(self, "迁移结果", f"成功 {len(ok_items)} 项，失败 {len(errs)} 项：\n" + "\n".join(errs[:5]))
         else:

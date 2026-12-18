@@ -74,7 +74,7 @@ class MainWindow(QMainWindow):
         title_label = QLabel("空间全景")
         title_label.setObjectName("AppTitleLabel")
 
-        subtitle_label = QLabel("v2.0.8 · 智能空间治理")
+        subtitle_label = QLabel("v2.0.9 · 智能空间治理")
         subtitle_label.setObjectName("AppSubtitleLabel")
 
         brand_text_col.addWidget(title_label)
@@ -294,6 +294,8 @@ class MainWindow(QMainWindow):
         self.migration_records_panel = MigrationRecordsPanel(self)
         self.data_migration_panel.records_changed.connect(self.migration_records_panel.reload_records)
         self.migration_records_panel.records_changed.connect(self.data_migration_panel.reload_data)
+        self.home_view.migration_completed.connect(self.migration_records_panel.reload_records)
+        self.home_view.migration_completed.connect(self.data_migration_panel.reload_data)
         self.migration_stack.addWidget(self.data_migration_panel)
         self.migration_stack.addWidget(self.migration_records_panel)
 
@@ -428,6 +430,8 @@ class MainWindow(QMainWindow):
                 self.btn_mig_sub_rec.setChecked(True)
         elif index == 7:
             self.btn_nav_archive_center.setChecked(True)
+            if hasattr(self.home_view, "rollback_tab"):
+                self.home_view.rollback_tab.load_manifests(keep_selection=True)
 
     def open_task_manager(self):
         dlg = TaskManagerDialog(self)

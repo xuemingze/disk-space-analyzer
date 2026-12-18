@@ -1,7 +1,7 @@
 # 🚀 空间全景深度分析与 AI 智能文件治理系统 (Disk Space Panorama Analyzer)
 
 [![Platform: Windows](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20(64--bit)-blueviolet.svg)](https://www.microsoft.com/windows)
-[![Release: v2.0.8](https://img.shields.io/badge/Release-v2.0.8-orange.svg)](https://github.com/xuemingze/disk-space-analyzer/releases/latest)
+[![Release: v2.0.9](https://img.shields.io/badge/Release-v2.0.9-orange.svg)](https://github.com/xuemingze/disk-space-analyzer/releases/latest)
 [![AI Engine: BFS AI Adjudication](https://img.shields.io/badge/AI%20Engine-BFS%20Level--by--Level-F08328.svg)](#️-ai-大模型-api-配置指南v205-核心刚需)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![GUI: PySide6 / Qt6](https://img.shields.io/badge/GUI-Warm%20Light%20Qt6-blue.svg)](https://pypi.org/project/PySide6/)
@@ -20,7 +20,16 @@
 
 ---
 
-## ✨ v2.0.8 核心亮点一览
+## ✨ v2.0.9 核心亮点一览
+
+- **⚡ 迁移与归档全链路表单实时刷新**：
+  - 修复整理预览窗口「迁移所选」后未实时同步概览明细表与迁移面板的问题，迁移完成瞬间实时移除已迁移项并联动刷新「数据迁移」「迁移记录」。
+  - `AppDataMigrationPanel` 引入扫描代次防重入机制（`_scan_gen`），防止旧后台大小统计线程覆盖迁移后的最新状态。
+- **🔄 归档回滚只显可回滚明细 & 一键清理 0 可回滚快照**：
+  - **归档中心** 右侧明细仅展示可回滚条目，已回滚项实时隐藏；回滚或删除快照后左右双列表实时刷新，并修复 `on_home_archive_finished` 的 `KeyError: 'decision'` 崩溃。
+  - **一键清理无用快照** 同步清理 `FULL_ROLLEDBACK` 与 `可回滚: 0` 的快照，并精简重构 `RollbackWidget`。
+
+### v2.0.8 核心特性延续
 
 - **🔗 无感数据迁移与 NTFS 联接台账（应用数据分离）**：
   - 左侧独立一级菜单 **「数据迁移」**（含 **数据迁移** / **迁移记录** 双子页），支持将 C 盘体积庞大的应用缓存、模型权重、文档与数据目录无感迁移至其他盘符，并在原路径建立透明 **NTFS 目录联接 (Junction)**，软件照常读写、C 盘空间瞬时释放。
@@ -40,8 +49,8 @@
 
 | 分发包类型 | 适用人群与特点 | 快速下载 |
 | :--- | :--- | :---: |
-| **`DiskSpaceAnalyzer-2.0.8-win64-portable.zip`** | **⭐ 官方推荐（绿色便携版）**。解压到任意目录，双击 `DiskSpaceAnalyzer.exe` 即可运行，无注册表与后台垃圾残留。 | [⬇️ 立即下载 v2.0.8 便携包](https://github.com/xuemingze/disk-space-analyzer/releases/latest/download/DiskSpaceAnalyzer-2.0.8-win64-portable.zip) |
-| **`DiskSpaceAnalyzer-2.0.8-win64.exe`** | **单文件独立版**。无需解压，单文件直接运行。 | [⬇️ 立即下载 v2.0.8 单文件版](https://github.com/xuemingze/disk-space-analyzer/releases/latest/download/DiskSpaceAnalyzer-2.0.8-win64.exe) |
+| **`DiskSpaceAnalyzer-2.0.9-win64-portable.zip`** | **⭐ 官方推荐（绿色便携版）**。解压到任意目录，双击 `DiskSpaceAnalyzer.exe` 即可运行，无注册表与后台垃圾残留。 | [⬇️ 立即下载 v2.0.9 便携包](https://github.com/xuemingze/disk-space-analyzer/releases/latest/download/DiskSpaceAnalyzer-2.0.9-win64-portable.zip) |
+| **`DiskSpaceAnalyzer-2.0.9-win64.exe`** | **单文件独立版**。无需解压，单文件直接运行。 | [⬇️ 立即下载 v2.0.9 单文件版](https://github.com/xuemingze/disk-space-analyzer/releases/latest/download/DiskSpaceAnalyzer-2.0.9-win64.exe) |
 
 * 🖥️ **支持系统**：Windows 10 / 11 64 位操作系统；
 * 🔑 **首次启动必做**：打开左侧 **「⚙️ 设置」** 填入 OpenAI 兼容的 AI API（DeepSeek / MiniMax / 通义千问 / OpenAI / 本地 Ollama 等），即可激活 v2.0.5 完整的 **BFS 逐层 AI 协同合集裁决** 能力；

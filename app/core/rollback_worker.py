@@ -196,17 +196,22 @@ class SnapshotDeleteWorker(QThread):
         
         target_files = self.manifest_paths
         if self.clean_all:
+            from app.core.cleaner import ARCHIVE_MANIFEST_DIR
             target_files = []
-            archive_dir = Path.home() / ".disk_space_analyzer" / "archive_manifests"
-            if archive_dir.exists():
-                for f in archive_dir.glob("manifest_*.json"):
+            if ARCHIVE_MANIFEST_DIR.exists():
+                for f in ARCHIVE_MANIFEST_DIR.glob("manifest_*.json"):
                     try:
-                        with open(f, 'r', encoding='utf-8') as file:
+                        with open(f, "r", encoding="utf-8") as file:
                             data = json.load(file)
-                            status = data.get("rollback_status", "NONE")
-                            if status in ("ALL_ROLLED_BACK", "CANCELED", "FAILED"):
-                                target_files.append(str(f))
-                    except:
+                        status = data.get("rollback_status", "NONE")
+                        items = data.get("items", [])
+                        rollbackable = sum(
+                            1 for it in items
+                            if it.get("operation_status") == "success" and it.get("rollback_status") != "success"
+                        )
+                        if status in ("FULL_ROLLEDBACK", "ALL_ROLLED_BACK", "CANCELED", "FAILED") or rollbackable == 0:
+                            target_files.append(str(f))
+                    except Exception:
                         pass
         
         for path in target_files:

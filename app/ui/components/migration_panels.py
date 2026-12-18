@@ -74,6 +74,8 @@ class AppDataMigrationPanel(QWidget):
         super().__init__(parent)
         self.items: List[Dict[str, Any]] = []
         self._scan_worker: Optional[_DataScanWorker] = None
+        self._stale_scan_workers: List[_DataScanWorker] = []
+        self._scan_gen: int = 0
         self._mig_worker: Optional[_MigrateExecWorker] = None
         self._init_ui()
 
@@ -161,17 +163,25 @@ class AppDataMigrationPanel(QWidget):
     def reload_data(self):
         custom_dirs = list(app_config.get("migration.custom_data_dirs", default=[]))
         # 先快速渲染骨架（不阻塞 UI），再后台算大小
+        self._scan_gen += 1
+        gen = self._scan_gen
         self.items = scan_app_data_entries(custom_data_dirs=custom_dirs, compute_size=False)
         self._render_table()
         if self._scan_worker and self._scan_worker.isRunning():
-            return
+            self._stale_scan_workers.append(self._scan_worker)
         self.lbl_status.setText("⏳ 正在统计各数据目录大小...")
-        self._scan_worker = _DataScanWorker(custom_dirs, self)
-        self._scan_worker.finished_signal.connect(self._on_sizes_ready)
-        self._scan_worker.start()
+        worker = _DataScanWorker(custom_dirs, self)
+        worker.finished_signal.connect(lambda items, g=gen: self._on_sizes_ready(items, g))
+        worker.finished.connect(lambda w=worker: self._cleanup_scan_worker(w))
+        self._scan_worker = worker
+        worker.start()
+
+    def _cleanup_scan_worker(self, worker: _DataScanWorker):
+        if worker in self._stale_scan_workers:
+            self._stale_scan_workers.remove(worker)
 
     def stop_workers(self):
-        for w in (self._scan_worker, self._mig_worker):
+        for w in [self._scan_worker, self._mig_worker, *self._stale_scan_workers]:
             if w and w.isRunning():
                 w.requestInterruption()
                 w.quit()
@@ -183,7 +193,9 @@ class AppDataMigrationPanel(QWidget):
         self.stop_workers()
         super().closeEvent(event)
 
-    def _on_sizes_ready(self, items: List[Dict[str, Any]]):
+    def _on_sizes_ready(self, items: List[Dict[str, Any]], gen: Optional[int] = None):
+        if gen is not None and gen != self._scan_gen:
+            return
         self.items = items
         self.lbl_status.setText("")
         self._render_table()

@@ -350,3 +350,167 @@ def test_sidebar_order_routing_cleanup_and_multi_ignore(tmp_path, monkeypatch):
     assert os.path.normpath(str(d2)) in added
     sv.close()
 
+
+def test_realtime_table_refresh_after_migration(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+    from PySide6.QtCore import Qt
+    from app.ui.components.organize_dialog import OrganizePreviewDialog
+    from app.ui.components.migration_panels import AppDataMigrationPanel
+    from app.ui.home_view import HomeView
+
+    app = QApplication.instance() or QApplication(sys.argv)
+
+    src_dir = tmp_path / "AppCache"
+    src_dir.mkdir()
+    (src_dir / "data.bin").write_bytes(b"abc")
+    dst_root = tmp_path / "Target"
+    dst_root.mkdir()
+
+    # 1. OrganizePreviewDialog 迁移后立即发出 migration_completed，且 HomeView 实时移除表格行
+    hv = HomeView()
+    hv.global_detail_table.add_data([{
+        "path": str(src_dir / "data.bin"),
+        "name": "data.bin",
+        "size": 3,
+        "category": "应用数据",
+    }])
+    assert hv.global_detail_table.source_model.rowCount() == 1
+
+    emitted_hv = []
+    hv.migration_completed.connect(lambda: emitted_hv.append(True))
+
+    dlg = OrganizePreviewDialog(
+        classification_items=[{
+            "app_name": "AppCache",
+            "original_root": str(src_dir),
+            "target_root": "D:/归档/AppCache",
+            "recommended_subpath": "AppCache",
+            "rationale": "缓存目录",
+            "confidence": 0.95,
+            "risk_level": "低风险",
+            "action": "迁移",
+            "is_directory_group": True,
+            "sub_items": [{"relative_path": "data.bin", "source_path": str(src_dir / "data.bin"), "size": 3}],
+        }],
+        destination_root="D:/归档",
+    )
+    dlg.migration_completed.connect(hv._on_organize_migration_completed)
+    dlg.tree.topLevelItem(0).setCheckState(0, Qt.Checked)
+
+    monkeypatch.setattr(
+        jm.JunctionMigrator, "migrate_directory",
+        lambda **kwargs: {"ok": True, "record": {"record_id": "r1", "target_path": str(dst_root / "AppCache")}},
+    )
+    from PySide6.QtWidgets import QMessageBox
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **kw: QMessageBox.Yes)
+    monkeypatch.setattr(QMessageBox, "information", lambda *a, **kw: QMessageBox.Ok)
+
+    dlg.execute_migrate_selected()
+    assert dlg.tree.topLevelItemCount() == 0
+    assert hv.global_detail_table.source_model.rowCount() == 0
+    assert emitted_hv == [True]
+    dlg.close()
+    hv.close()
+
+    # 2. AppDataMigrationPanel 忽略过期 _scan_gen，防止旧后台大小统计覆盖迁移后最新状态
+    panel = AppDataMigrationPanel()
+    panel._scan_gen = 2
+    panel.items = [{"name": "FreshItem", "path": str(src_dir), "group": "AI", "size_bytes": 3, "is_migrated": True}]
+    panel._on_sizes_ready([{"name": "StaleItem", "path": str(src_dir), "group": "AI", "size_bytes": 99, "is_migrated": False}], gen=1)
+    assert panel.items[0]["name"] == "FreshItem"
+    assert panel.items[0]["is_migrated"] is True
+    panel.close()
+
+
+def test_home_archive_finished_updates_cleanup_tab_count(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QApplication, QMessageBox
+    from app.ui.home_view import HomeView
+
+    app = QApplication.instance() or QApplication(sys.argv)
+    hv = HomeView()
+    hv.cleanup_review_widget._tier_items = {
+        "primary": [{"path": str(tmp_path / "a.tmp"), "name": "a.tmp", "size": 100}],
+        "optional": [{"path": str(tmp_path / "b.tmp"), "name": "b.tmp", "size": 200}],
+        "keep": [],
+    }
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **kw: QMessageBox.No)
+    hv.on_home_archive_finished("", {
+        "success_count": 1,
+        "failed_count": 0,
+        "skipped_count": 0,
+        "archived_bytes": 100,
+        "success_paths": [str(tmp_path / "a.tmp")],
+    })
+    cr_idx = hv.tabs.indexOf(hv.cleanup_review_widget)
+    assert "🧹 清理审查 [1]" in hv.tabs.tabText(cr_idx)
+    hv.close()
+
+
+def test_rollback_widget_filters_rolledback_and_cleans_zero_rollable(tmp_path, monkeypatch):
+    import json
+    import time
+    from PySide6.QtWidgets import QApplication, QMessageBox
+    import app.core.cleaner as cleaner_mod
+    import app.ui.components.rollback_widget as rw_mod
+    from app.core.rollback_worker import SnapshotDeleteWorker
+
+    app = QApplication.instance() or QApplication(sys.argv)
+    m_dir = tmp_path / "manifests"
+    m_dir.mkdir()
+    monkeypatch.setattr(cleaner_mod, "ARCHIVE_MANIFEST_DIR", m_dir)
+    monkeypatch.setattr(rw_mod, "ARCHIVE_MANIFEST_DIR", m_dir)
+    monkeypatch.setattr(QMessageBox, "information", lambda *a, **kw: QMessageBox.Ok)
+
+    # 快照1：1 个可回滚 + 1 个已回滚
+    m1 = m_dir / "manifest_1.json"
+    m1.write_text(json.dumps({
+        "backup_id": "B1",
+        "created_at": time.time(),
+        "destination_root": "D:/归档",
+        "rollback_status": "PARTIAL_ROLLEDBACK",
+        "items": [
+            {"entry_id": "e1", "original_path": "E:/dir/keep_rb.txt", "archived_path": "D:/归档/keep_rb.txt", "size": 10, "operation_status": "success", "rollback_status": "pending"},
+            {"entry_id": "e2", "original_path": "E:/dir/done_rb.txt", "archived_path": "D:/归档/done_rb.txt", "size": 20, "operation_status": "success", "rollback_status": "success"},
+        ],
+    }), encoding="utf-8")
+
+    # 快照2：可回滚为 0（即使 rollback_status 仍为 NONE）
+    m2 = m_dir / "manifest_2.json"
+    m2.write_text(json.dumps({
+        "backup_id": "B2",
+        "created_at": time.time() - 10,
+        "destination_root": "D:/归档",
+        "rollback_status": "NONE",
+        "items": [
+            {"entry_id": "e3", "original_path": "E:/dir/already.txt", "archived_path": "D:/归档/already.txt", "size": 30, "operation_status": "success", "rollback_status": "success"},
+        ],
+    }), encoding="utf-8")
+
+    w = rw_mod.RollbackWidget()
+    assert w.list_widget.count() == 2
+    b1_row = next(i for i in range(w.list_widget.count()) if "B1" in w.list_widget.item(i).text())
+    w.list_widget.item(b1_row).setSelected(True)
+    # 右侧仅显示可回滚的 1 条（keep_rb.txt），已回滚的 done_rb.txt 不显示
+    assert w.tree_widget.topLevelItemCount() == 1
+    assert w.tree_widget.topLevelItem(0).childCount() == 1
+    assert w.tree_widget.topLevelItem(0).child(0).text(0) == "keep_rb.txt"
+
+    # 模拟回滚完成后实时刷新
+    data1 = json.loads(m1.read_text(encoding="utf-8"))
+    data1["rollback_status"] = "FULL_ROLLEDBACK"
+    data1["items"][0]["rollback_status"] = "success"
+    m1.write_text(json.dumps(data1), encoding="utf-8")
+    w.on_rollback_finished(True, {"success_count": 1, "failed_count": 0, "skipped_count": 0})
+    assert w.tree_widget.topLevelItemCount() == 0
+    assert any("FULL_ROLLEDBACK" in w.list_widget.item(i).text() for i in range(w.list_widget.count()) if "B1" in w.list_widget.item(i).text())
+
+    # 一键清理无用快照应同时清理 FULL_ROLLEDBACK (m1) 与可回滚=0 (m2)
+    worker = SnapshotDeleteWorker([], clean_all=True)
+    worker.run()
+    assert not m1.exists()
+    assert not m2.exists()
+    w.on_delete_finished(True, {"success_count": 2, "skipped_count": 0, "failed_count": 0})
+    assert w.list_widget.count() == 0
+    w.close()
+
+
