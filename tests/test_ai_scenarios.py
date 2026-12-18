@@ -69,11 +69,11 @@ def test_planning_path_delegate_in_place_edit():
     widget.populate_data(test_files, 1024 * 1024 * 50)
 
     model = widget.proxy_model.sourceModel()
-    idx = model.index(0, 3) # 第 3 列为建议规划路径
+    idx = model.index(0, 2) # 第 2 列为建议规划路径
     assert idx.data(Qt.DisplayRole) == "D:/运维工具/数据库客户端/Navicat"
     assert idx.data(Qt.EditRole) == "D:/运维工具/数据库客户端/Navicat"
 
-    delegate = widget.table_view.itemDelegateForColumn(3)
+    delegate = widget.table_view.itemDelegateForColumn(2)
     assert isinstance(delegate, PlanningPathItemDelegate)
 
     editor = delegate.createEditor(widget.table_view, None, idx)

@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from PySide6.QtCore import Qt, Signal, QRectF
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QCursor
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QCursor, QLinearGradient
 from PySide6.QtWidgets import (
     QFrame, QHBoxLayout, QVBoxLayout, QLabel, QPushButton,
     QWidget, QSizePolicy, QGraphicsDropShadowEffect
@@ -293,6 +293,169 @@ class DiskOverviewCard(QFrame):
 
         if estimate_note:
             self.estimate_lbl.setText(estimate_note)
+
+
+class AITokenSparklineWidget(QWidget):
+    """实时 AI Token 消耗平滑曲线图（带暖橙渐变填充与基准虚线）。"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._points: List[int] = []
+        self.setMinimumHeight(74)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    def set_points(self, points: List[int]):
+        self._points = [max(0, int(v)) for v in (points or [])]
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        w, h = self.width(), self.height()
+        if w <= 12 or h <= 12:
+            p.end()
+            return
+
+        pad_x, pad_top, pad_bot = 6.0, 8.0, 6.0
+        plot_w = max(1.0, w - 2 * pad_x)
+        plot_h = max(1.0, h - pad_top - pad_bot)
+
+        # 浅灰基准网格线
+        grid_pen = QPen(QColor("#F0F0F4"), 1.0, Qt.DashLine)
+        p.setPen(grid_pen)
+        for frac in (0.25, 0.5, 0.75):
+            gy = pad_top + plot_h * frac
+            p.drawLine(int(pad_x), int(gy), int(w - pad_x), int(gy))
+
+        pts = self._points if len(self._points) >= 2 else ([0, self._points[0]] if len(self._points) == 1 else [0, 0])
+        max_val = max(max(pts), 1)
+        n = len(pts)
+
+        coords = []
+        for idx, val in enumerate(pts):
+            x = pad_x + (idx / float(max(1, n - 1))) * plot_w
+            y = pad_top + (1.0 - (val / float(max_val))) * plot_h
+            coords.append((x, y))
+
+        line_path = QPainterPath()
+        line_path.moveTo(coords[0][0], coords[0][1])
+        for i in range(1, len(coords)):
+            px, py = coords[i - 1]
+            cx, cy = coords[i]
+            mx = (px + cx) * 0.5
+            line_path.cubicTo(mx, py, mx, cy, cx, cy)
+
+        fill_path = QPainterPath(line_path)
+        fill_path.lineTo(coords[-1][0], h - pad_bot)
+        fill_path.lineTo(coords[0][0], h - pad_bot)
+        fill_path.closeSubpath()
+
+        grad = QLinearGradient(0, pad_top, 0, h - pad_bot)
+        grad.setColorAt(0.0, QColor(240, 131, 40, 72))
+        grad.setColorAt(1.0, QColor(240, 131, 40, 4))
+        p.fillPath(fill_path, grad)
+
+        p.setPen(QPen(QColor("#F08328"), 2.2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.drawPath(line_path)
+
+        # 末点高亮圆点
+        lx, ly = coords[-1]
+        p.setPen(QPen(QColor("#FFFFFF"), 1.5))
+        p.setBrush(QColor("#F08328"))
+        p.drawEllipse(QRectF(lx - 3.5, ly - 3.5, 7.0, 7.0))
+        p.end()
+
+
+class AITokenCurveCard(QFrame):
+    """概览页右上角：AI Tokens 实时消耗曲线与省 Token 统计卡片。"""
+
+    _snapshot_signal = Signal(dict)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("AITokenCurveCard")
+        self.setProperty("class", "CardFrame")
+        self.setStyleSheet("""
+            QFrame#AITokenCurveCard {
+                background-color: #FFFFFF;
+                border: 1px solid #EAEAEF;
+                border-radius: 16px;
+            }
+        """)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 18, 20, 16)
+        layout.setSpacing(8)
+
+        head_row = QHBoxLayout()
+        head_row.setSpacing(8)
+        title_lbl = QLabel("AI Tokens 消耗")
+        title_lbl.setStyleSheet("font-size: 13px; font-weight: 600; color: #52525B;")
+        self.saved_badge = QLabel("缓存省 0")
+        self.saved_badge.setStyleSheet(
+            "background-color: #ECFDF3; color: #15803D; border-radius: 9px; "
+            "padding: 2px 8px; font-size: 11px; font-weight: 600;"
+        )
+        head_row.addWidget(title_lbl)
+        head_row.addStretch()
+        head_row.addWidget(self.saved_badge)
+        layout.addLayout(head_row)
+
+        val_row = QHBoxLayout()
+        val_row.setSpacing(6)
+        self.total_lbl = QLabel("0")
+        self.total_lbl.setStyleSheet("font-size: 24px; font-weight: 700; color: #18181B;")
+        self.calls_lbl = QLabel("今日 0 次调用")
+        self.calls_lbl.setStyleSheet("font-size: 12px; color: #71717A; padding-top: 6px;")
+        val_row.addWidget(self.total_lbl)
+        val_row.addWidget(self.calls_lbl)
+        val_row.addStretch()
+        layout.addLayout(val_row)
+
+        self.sparkline = AITokenSparklineWidget()
+        layout.addWidget(self.sparkline, 1)
+
+        self.footer_lbl = QLabel("等待 AI 请求以绘制实时曲线")
+        self.footer_lbl.setStyleSheet("font-size: 11px; color: #9CA3AF;")
+        layout.addWidget(self.footer_lbl)
+
+        self._snapshot_signal.connect(self.update_from_snapshot)
+        from app.core.token_tracker import token_usage_tracker
+        self._tracker_cb = lambda snap: self._snapshot_signal.emit(snap)
+        token_usage_tracker.subscribe(self._tracker_cb)
+        self.update_from_snapshot(token_usage_tracker.get_snapshot())
+
+    @staticmethod
+    def _fmt_tokens(val: int) -> str:
+        if val >= 1_000_000:
+            return f"{val / 1_000_000:.2f}M"
+        if val >= 1_000:
+            return f"{val / 1_000:.1f}K"
+        return str(val)
+
+    def update_from_snapshot(self, snap: Dict[str, Any]):
+        today_t = int(snap.get("today_tokens", 0) or 0)
+        saved_t = int(snap.get("saved_tokens_today", 0) or 0)
+        calls = int(snap.get("call_count_today", 0) or 0)
+        pts = snap.get("cum_points") or snap.get("points") or []
+        self.total_lbl.setText(self._fmt_tokens(today_t))
+        self.calls_lbl.setText(f"今日 {calls} 次调用")
+        self.saved_badge.setText(f"已省 {self._fmt_tokens(saved_t)}")
+        self.sparkline.set_points(pts)
+        last_task = snap.get("last_task") or ""
+        last_tok = int(snap.get("last_tokens", 0) or 0)
+        if last_task and last_tok > 0:
+            self.footer_lbl.setText(f"最近: {last_task} (+{last_tok:,} tokens)")
+        else:
+            self.footer_lbl.setText("19类软件词库 + 家族折叠已开启 0-Token 省流")
+
+    def closeEvent(self, event):
+        try:
+            from app.core.token_tracker import token_usage_tracker
+            token_usage_tracker.unsubscribe(self._tracker_cb)
+        except Exception:
+            pass
+        super().closeEvent(event)
 
 
 class OverviewMetricCard(QFrame):

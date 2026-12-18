@@ -1090,9 +1090,21 @@ class AppDetector:
                 return clean_umb
 
         names_text = (p.name + " " + " ".join(it.get("name", "") for it in items[:10])).lower()
+        top_ext = cls._dominant_ext(items)
+        is_installer_file = (not is_dir_group) and top_ext in {".exe", ".msi", ".dmg", ".pkg"}
+
+        def _kw_hit(text: str, kws: Tuple[str, ...]) -> bool:
+            for k in kws:
+                if k.isascii() and len(k) <= 4 and k.isalpha():
+                    if re.search(rf"(?<![a-z0-9]){re.escape(k)}(?![a-z0-9])", text):
+                        return True
+                elif k in text:
+                    return True
+            return False
+
         parent_candidate = p.name if p.is_dir() else p.parent.name
         parent_broad = cls.match_broad_container(parent_candidate) if not topo_table.is_staging_bucket(parent_candidate) else None
-        if parent_broad:
+        if parent_broad and not is_installer_file:
             prefix = parent_broad[1]["subpath_prefix"]
             for kws, en_v, zh_suf in (
                 (("invoice", "发票", "receipt", "报销", "税"), "Finance/Invoices", "发票"),
@@ -1101,27 +1113,36 @@ class AppDetector:
                 (("icon", "图标", "logo"), "Design/Icons", "图标"),
                 (("paper", "论文", "查重"), "Docs/Thesis", "论文查重"),
             ):
-                if any(k in names_text for k in kws):
+                if _kw_hit(names_text, kws):
                     return en_v if is_en else f"{prefix}/{zh_suf}"
 
-        for kws, en_v, zh_v in (
-            (("invoice", "发票", "receipt", "报销", "税"), "Finance/Invoices", "财务/发票"),
-            (("contract", "合同", "agreement", "协议"), "Business/Contracts", "商务/合同"),
-            (("resume", "简历", "cv"), "HR/Resumes", "人事/简历"),
-            (("report", "汇报", "总结", "方案", "规划", "prd", "手册", "指南", "纪要"), "Office/Reports", "办公/方案汇报"),
-            (("screenshot", "截图", "snip"), "Screenshots", "屏幕截图"),
-            (("cache", "缓存", "dump", "temp", "临时", "scratch", "autosave"), "Caches/Temp", "缓存与临时"),
-            (("log", "日志", "crash", "trace"), "Logs", "运行日志"),
-            (("secret", "credential", "id_rsa", ".env", "token", "password", "key", "pem", "kdbx"), "Security/Credentials", "安全凭证/密钥"),
-            (("system32", "kernel32", "syswow64", "bootmgfw", "ntdll", "regedit", "cmd.exe", "hosts"), "System/Components", "系统核心组件"),
-        ):
-            if any(k in names_text for k in kws):
-                return en_v if is_en else zh_v
+        if not is_installer_file:
+            for kws, en_v, zh_v in (
+                (("invoice", "发票", "receipt", "报销", "税"), "Finance/Invoices", "财务/发票"),
+                (("送货单", "对账单", "财务", "经控", "guding", "固定资产", "明细及汇总", "核算"), "Finance/Accounting", "财务/送货单与台账"),
+                (("it设备", "循环电脑", "电脑", "打印机", "复印机", "报价", "资产管理", "设备配备"), "Assets/IT_Hardware", "资产管理/IT设备与采购"),
+                (("contract", "合同", "agreement", "协议"), "Business/Contracts", "商务/合同"),
+                (("oa流程", "申请表", "交接表", "账号交接", "工作进展", "进展表", "备忘录"), "Office/Workflows", "办公/流程与协同"),
+                (("resume", "简历", "cv"), "HR/Resumes", "人事/简历"),
+                (("report", "汇报", "总结", "方案", "规划", "prd", "手册", "指南", "纪要"), "Office/Reports", "办公/方案汇报"),
+                (("screenshot", "截图", "snip"), "Screenshots", "屏幕截图"),
+                (("cache", "缓存", "dump", "temp", "临时", "scratch", "autosave"), "Caches/Temp", "缓存与临时"),
+                (("log", "日志", "crash", "trace"), "Logs", "运行日志"),
+                (("secret", "credential", "id_rsa", ".env", "token", "password", "key", "pem", "kdbx"), "Security/Credentials", "安全凭证/密钥"),
+                (("system32", "kernel32", "syswow64", "bootmgfw", "ntdll", "regedit", "cmd.exe", "hosts"), "System/Components", "系统核心组件"),
+            ):
+                if _kw_hit(names_text, kws):
+                    return en_v if is_en else zh_v
 
+        # 独立单文件严禁把自身文件名（含副本/年份变体）当作子目录名（避免生成 1 文件 1 目录的碎片结构）
         if app_name and "未识别" not in app_name:
-            return sanitize_subpath(app_name.split("(")[0].strip().replace("/", "-"))
+            from app.core.offline_rules import normalize_family_stem
+            clean_app = sanitize_subpath(app_name.split("(")[0].strip().replace("/", "-"))
+            stem_a = normalize_family_stem(clean_app).lower()
+            stem_b = normalize_family_stem(p.stem).lower()
+            if clean_app and (is_dir_group or (stem_a and stem_a != stem_b and clean_app.lower() != sanitize_subpath(p.stem).lower())):
+                return clean_app
 
-        top_ext = cls._dominant_ext(items)
         for exts, en_v, zh_v in (
             ((".pdf", ".doc", ".docx", ".wps", ".odt", ".txt", ".md"), "Documents", "文档资料"),
             ((".xls", ".xlsx", ".csv", ".et"), "Spreadsheets", "财务表格"),

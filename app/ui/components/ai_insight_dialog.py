@@ -17,6 +17,9 @@ from PySide6.QtCore import Qt, QThread, Signal
 from app.config import app_config
 from app.core.ai_service import AIService
 from app.core.asset_promoter import AssetPromoterService
+from app.core.offline_rules import (
+    add_to_system_blacklist, remove_from_system_blacklist, is_in_system_blacklist,
+)
 from app.utils.file_helper import format_size
 
 
@@ -50,6 +53,7 @@ class AIInsightWorker(QThread):
 
 class AIAssetInsightDialog(QDialog):
     """AI 智能资产研判与治理建议对话框"""
+    insight_applied = Signal(dict)
 
     def __init__(self, asset_item: Dict[str, Any], parent=None):
         super().__init__(parent)
@@ -168,7 +172,13 @@ class AIAssetInsightDialog(QDialog):
         )
         self.btn_promote.clicked.connect(self._on_promote_clicked)
 
+        self.btn_blacklist = QPushButton()
+        self.btn_blacklist.setFixedHeight(32)
+        self.btn_blacklist.clicked.connect(self._on_toggle_blacklist)
+        self._sync_blacklist_btn()
+
         bottom_bar.addWidget(self.btn_promote)
+        bottom_bar.addWidget(self.btn_blacklist)
         bottom_bar.addStretch()
 
         btn_close = QPushButton("关闭")
@@ -201,22 +211,76 @@ class AIAssetInsightDialog(QDialog):
 
         self.lbl_ai_name.setText(f"🏷️ <b>官方标准名称:</b> {result.get('official_name', '未知')}")
         self.lbl_ai_pub.setText(f"🏢 <b>开发商/发布主体:</b> {result.get('publisher', '未知')}")
-        self.lbl_ai_cat.setText(f"📑 <b>推荐所属分类:</b> {result.get('suggested_category', '通用分类')}")
+        sub_cat = result.get("sub_category") or ""
+        cat_disp = f"{result.get('suggested_category', '通用分类')}" + (f" · [{sub_cat}]" if sub_cat and sub_cat != result.get("suggested_category") else "")
+        self.lbl_ai_cat.setText(f"📑 <b>推荐所属分类:</b> {cat_disp}")
 
         risk = result.get("risk_level", "低风险")
-        risk_color = "#16a34a" if "低" in risk else ("#ea580c" if "确认" in risk else "#dc2626")
-        self.lbl_ai_risk.setText(f"🛡️ <b>安全风险等级:</b> <span style='color: {risk_color}; font-weight: bold;'>{risk}</span>")
+        u_risk = result.get("uninstall_risk", "安全可卸")
+        risk_color = "#16a34a" if ("低" in risk and "高危" not in u_risk) else ("#ea580c" if "确认" in risk and "高危" not in u_risk else "#dc2626")
+        r_reason = result.get("risk_reason", "")
+        reason_tail = f" — {r_reason}" if r_reason else ""
+        self.lbl_ai_risk.setText(
+            f"🛡️ <b>安全与卸载风险:</b> <span style='color: {risk_color}; font-weight: bold;'>{risk} · {u_risk}</span>{reason_tail}"
+        )
 
         action = result.get("action_recommendation", "保留")
         self.lbl_ai_action.setText(f"💡 <b>治理建议动作:</b> <span style='font-weight: bold;'>{action}</span> (建议归档: {result.get('recommended_subpath', '-')})")
 
         self.txt_desc.setText(result.get("purpose_description", "无特定描述"))
+        self._sync_blacklist_btn()
+
+        # 实时反哺软件平台词库并同步通知应用列表刷新
+        try:
+            from app.core.software_catalog import sync_ai_classification_to_catalog
+            sub_c = (result.get("sub_category") or "").strip()
+            if not sub_c:
+                sug = str(result.get("suggested_category") or "")
+                sub_c = sug.split("·")[0].strip() if "·" in sug else sug
+            if sub_c:
+                sync_ai_classification_to_catalog(
+                    name=str(self.asset_item.get("name") or ""),
+                    path=self._target_path(),
+                    sub_category=sub_c,
+                    official_name=str(result.get("official_name") or ""),
+                )
+        except Exception:
+            pass
+        self.insight_applied.emit({**result, "target_path": self._target_path()})
 
     def _on_analysis_failed(self, err_msg: str):
         self.progress_bar.setVisible(False)
         self.badge_status.setText("⚠️ 研判异常")
         self.badge_status.setStyleSheet("background-color: #fee2e2; color: #dc2626; border-radius: 12px; padding: 4px 12px;")
         self.txt_desc.setText(f"获取 AI 研判失败: {err_msg}")
+
+    def _target_path(self) -> str:
+        return self.asset_item.get("path") or self.asset_item.get("install_root") or ""
+
+    def _sync_blacklist_btn(self):
+        p = self._target_path()
+        in_bl = bool(p and is_in_system_blacklist(p))
+        if in_bl:
+            self.btn_blacklist.setText("🔓 取消黑名单保护")
+            self.btn_blacklist.setStyleSheet(
+                "background-color: #FEF2F2; color: #DC2626; border: 1px solid #FCA5A5; border-radius: 4px; padding: 0 12px; font-weight: 600;"
+            )
+        else:
+            self.btn_blacklist.setText("🛡️ 加入黑名单禁删")
+            self.btn_blacklist.setStyleSheet(
+                "background-color: #FFF3E6; color: #D96B16; border: 1px solid #FCD8B6; border-radius: 4px; padding: 0 12px; font-weight: 600;"
+            )
+
+    def _on_toggle_blacklist(self):
+        p = self._target_path()
+        if not p:
+            return
+        if is_in_system_blacklist(p):
+            remove_from_system_blacklist(p)
+        else:
+            reason = self.insight_data.get("risk_reason") or "用户手动加入系统黑名单保护"
+            add_to_system_blacklist(p, reason=reason, auto=False)
+        self._sync_blacklist_btn()
 
     def _on_promote_clicked(self):
         target_path = self.asset_item.get("path") or self.asset_item.get("install_root") or ""

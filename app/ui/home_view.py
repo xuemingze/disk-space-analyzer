@@ -27,6 +27,7 @@ from app.core.task_manager import global_task_manager, TaskType, TaskStatus
 from app.ui.components.stat_cards import StatCardsRow
 from app.ui.components.overview_widgets import (
     DiskOverviewCard,
+    AITokenCurveCard,
     OverviewMetricCard,
     TopReclaimableListCard,
     create_emblem_label,
@@ -197,9 +198,14 @@ class HomeView(QWidget):
 
         overview_layout.addLayout(header_box)
 
-        # 0.2 分段磁盘空间总览卡片
+        # 0.2 分段磁盘空间总览卡片 + 右侧 AI Tokens 实时曲线图
+        top_overview_row = QHBoxLayout()
+        top_overview_row.setSpacing(14)
         self.disk_overview_card = DiskOverviewCard()
-        overview_layout.addWidget(self.disk_overview_card)
+        self.ai_token_curve_card = AITokenCurveCard()
+        top_overview_row.addWidget(self.disk_overview_card, 3)
+        top_overview_row.addWidget(self.ai_token_curve_card, 2)
+        overview_layout.addLayout(top_overview_row)
 
         # 0.3 Hero 扫描引导与实时进度卡片
         self.hero_card = QFrame()

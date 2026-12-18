@@ -22,6 +22,17 @@ from app.core.domain_models import (
     TopologyRoutingTable, TopologyRole, TopologyPolicy, AIAssetPayloadBuilder,
     AIAuditPolicyConfig, AuditCorrectionRecord, KnowledgeProvenance
 )
+from app.core.offline_rules import (
+    SOFTWARE_FUNCTION_CATEGORIES, GAME_GENRE_CATEGORIES,
+    assess_local_uninstall_risk, add_to_system_blacklist,
+    fold_directory_profiles_by_family, normalize_family_stem,
+)
+from app.core.software_catalog import (
+    infer_software_collective_hint,
+    match_software_catalog,
+    record_ai_learned_path_alias,
+)
+from app.core.token_tracker import token_usage_tracker
 
 
 def _is_mocked_callable(fn: Any) -> bool:
@@ -124,6 +135,30 @@ class AIService:
             payload["response_format"] = {"type": "json_object"}
         return payload
 
+    @staticmethod
+    def _record_response_tokens(resp_json: Any, payload: Optional[Dict[str, Any]], task_desc: str, model: str = "") -> None:
+        if not isinstance(resp_json, dict):
+            return
+        usage = resp_json.get("usage")
+        p_tok, c_tok, t_tok = 0, 0, 0
+        if isinstance(usage, dict):
+            try:
+                p_tok = int(usage.get("prompt_tokens") or 0)
+                c_tok = int(usage.get("completion_tokens") or 0)
+                t_tok = int(usage.get("total_tokens") or (p_tok + c_tok))
+            except (TypeError, ValueError):
+                p_tok = c_tok = t_tok = 0
+        if t_tok <= 0 and isinstance(payload, dict):
+            # 若服务商未返回 usage 字段，按字符数安全估算
+            msgs = payload.get("messages") or []
+            p_chars = sum(len(str(m.get("content") or "")) for m in msgs if isinstance(m, dict))
+            c_text = str((resp_json.get("choices") or [{}])[0].get("message", {}).get("content", ""))
+            p_tok = max(1, p_chars // 3)
+            c_tok = max(1, len(c_text) // 3)
+            t_tok = p_tok + c_tok
+        if t_tok > 0:
+            token_usage_tracker.record_usage(p_tok, c_tok, t_tok, task_desc=task_desc, model=model)
+
     @classmethod
     def _post_json_micro(
         cls,
@@ -147,7 +182,9 @@ class AIService:
         )
         if resp.status_code != 200:
             return None
-        content = resp.json().get("choices", [{}])[0].get("message", {}).get("content", "")
+        resp_json = resp.json()
+        cls._record_response_tokens(resp_json, payload, "微契约研判", model)
+        content = resp_json.get("choices", [{}])[0].get("message", {}).get("content", "")
         return json.loads(cls._clean_json_response(content))
 
     @classmethod
@@ -210,7 +247,7 @@ class AIService:
     def analyze_directory_or_app_with_ai(
         cls, base_url: str, api_key: str, model: str, target_path: str, context_files: Optional[List[str]] = None
     ) -> Dict[str, Any]:
-        """AI 独立应用与目录深度研判接口。"""
+        """AI 独立应用与目录深度研判接口（含功能细分、人类化主题归类与系统卸载风险评估）。"""
         norm_p = os.path.normpath(target_path)
         dir_name = os.path.basename(norm_p) or norm_p
         files_sample = context_files or []
@@ -224,12 +261,28 @@ class AIService:
             except Exception:
                 pass
 
+        local_risk = assess_local_uninstall_risk(dir_name, norm_p, files_sample)
+        if local_risk["is_system_dependency"]:
+            add_to_system_blacklist(norm_p, reason=local_risk["risk_reason"], auto=True)
+
+        stem = normalize_family_stem(dir_name)
+        cat_hit = match_software_catalog(dir_name, norm_p)
+        fallback_cat = (
+            "系统工具" if local_risk["is_system_dependency"]
+            else (cat_hit["sub_category"] if cat_hit else "其他应用")
+        )
         fallback_result = {
-            "official_name": dir_name, "publisher": "本地推断",
+            "official_name": dir_name,
+            "publisher": "本地推断",
             "purpose_description": f"位于 [{norm_p}] 的本地应用或业务目录",
-            "suggested_category": "软件安装与程序 (Apps & Installers)",
-            "risk_level": "低风险", "action_recommendation": "保留",
-            "recommended_subpath": f"应用软件/{dir_name}", "ai_generated": False,
+            "suggested_category": fallback_cat,
+            "sub_category": local_risk["component_type"] or fallback_cat,
+            "risk_level": "高风险" if local_risk["is_system_dependency"] else "低风险",
+            "uninstall_risk": local_risk["uninstall_risk"],
+            "risk_reason": local_risk["risk_reason"],
+            "action_recommendation": "保留",
+            "recommended_subpath": f"系统核心依赖/{stem}" if local_risk["is_system_dependency"] else f"应用软件/{stem}",
+            "ai_generated": False,
         }
         if not (api_key and base_url and model):
             return fallback_result
@@ -237,33 +290,42 @@ class AIService:
         cache_enabled = not _is_mocked_callable(cls.get_session().post)
         cache_key = ""
         if cache_enabled:
-            cache_key = ai_audit_cache.build_key("analyze_dir", model, {"name": dir_name.lower(), "samples": sorted(files_sample[:12])})
+            cache_key = ai_audit_cache.build_key("analyze_dir_v2", model, {"name": dir_name.lower(), "samples": sorted(files_sample[:12])})
             cached = ai_audit_cache.get(cache_key)
             if cached:
                 return cached
 
         try:
+            sw_cats = "|".join(SOFTWARE_FUNCTION_CATEGORIES)
+            gm_cats = "|".join(GAME_GENRE_CATEGORIES)
             system_prompt = (
-                "你是一位专业的软件架构与应用识别专家。请根据提供的目录路径与内部文件名清单，分析该目录属于哪款软件、用途及治理建议。\n"
-                "严格输出 JSON 格式，包含以下字段：\n"
-                '{\n  "official_name": "官方标准软件名/应用名",\n'
-                '  "publisher": "开发商或所属厂商 (如 Microsoft, Google, Adobe 等)",\n'
-                '  "purpose_description": "该软件的核心功能、用途与重要性说明 (50字以内)",\n'
-                '  "suggested_category": "推荐资产分类 (如 软件安装与程序, 开发工具链, 图像设计, 办公文档 等)",\n'
-                '  "risk_level": "低风险 | 需人工确认 | 高风险",\n'
-                '  "action_recommendation": "保留 | 建议归档 | 建议清理",\n'
-                '  "recommended_subpath": "建议归档或收拢子目录相对路径 (如 应用软件/软件名)"\n}'
+                "你是资深 Windows 系统架构与人类化软件/项目分类专家。请根据目录路径与样本文件研判：\n"
+                "1. 卸载/删除风险评估：会不会导致系统死机、蓝屏、断网、系统模块缺失或关联软件崩溃（尤其是运行库/驱动/输入法宿主/虚拟网卡代理/安全组件/公共SDK）。\n"
+                f"2. 精细化分类：软件按功能取 [{sw_cats}]；游戏按品类取 [{gm_cats}]；个人/业务项目按人类思维提炼主题（如「IT资产管理2026副本」归为「资产管理类」，而非笼统的「财务」）。\n"
+                "严格输出 JSON：\n"
+                '{"official_name":"标准名","publisher":"开发商","purpose_description":"50字内用途说明",'
+                '"suggested_category":"精细功能分类或人类化主题大类","sub_category":"具体功能子类/主题名",'
+                '"risk_level":"低风险|需人工确认|高风险","uninstall_risk":"安全可卸|需先退出进程|系统依赖-高危禁删",'
+                '"risk_reason":"卸载或删除对系统稳定性的影响依据","action_recommendation":"保留|建议归档|建议清理",'
+                '"recommended_subpath":"建议归档子路径"}'
             )
             sample_str = ", ".join(files_sample[:12]) if files_sample else "无内部文件"
             parsed = cls._post_json_micro(
                 base_url, api_key, model, system_prompt,
                 f"目录路径: {norm_p}\n包含特征文件样本: {sample_str}",
-                temperature=0.3, max_tokens=None, json_mode=True, timeout=20,
+                temperature=0.2, max_tokens=None, json_mode=True, timeout=20,
             )
             if isinstance(parsed, dict):
                 parsed["ai_generated"] = True
+                parsed.setdefault("sub_category", parsed.get("suggested_category", "其他应用"))
+                parsed.setdefault("uninstall_risk", local_risk["uninstall_risk"])
+                parsed.setdefault("risk_reason", local_risk["risk_reason"])
+                if parsed.get("uninstall_risk") == "系统依赖-高危禁删" or local_risk["is_system_dependency"]:
+                    parsed["uninstall_risk"] = "系统依赖-高危禁删"
+                    parsed["risk_level"] = "高风险"
+                    add_to_system_blacklist(norm_p, reason=str(parsed.get("risk_reason") or local_risk["risk_reason"]), auto=True)
                 if cache_enabled and cache_key:
-                    ai_audit_cache.put(cache_key, parsed, task_type="analyze_dir")
+                    ai_audit_cache.put(cache_key, parsed, task_type="analyze_dir_v2")
                 return parsed
         except Exception as e:
             app_logger.warning("AI 应用研判异常: %s，使用本地保底推断", e)
@@ -293,7 +355,7 @@ class AIService:
         - Tier-2 紧凑 JSON + Keep-Alive 连接池 + 多路并发批次裁决
         返回: (decisions_by_dir_id, stats_dict)
         """
-        stats = {"total": len(dir_profiles), "cache_hits": 0, "llm_judged": 0, "failed_batches": 0}
+        stats = {"total": len(dir_profiles), "cache_hits": 0, "llm_judged": 0, "failed_batches": 0, "family_folded": 0}
         if not dir_profiles:
             return {}, stats
 
@@ -318,7 +380,7 @@ class AIService:
                 "dir_collective_judge",
                 model,
                 {
-                    "name": str(prof.get("name") or "").lower(),
+                    "name": normalize_family_stem(str(prof.get("name") or "")).lower(),
                     "parent": str(prof.get("parent") or "").lower(),
                     "fcb": fc_bucket,
                     "scb": sc_bucket,
@@ -339,41 +401,70 @@ class AIService:
                     item_copy["_from_cache"] = True
                     decisions[did] = item_copy
                     stats["cache_hits"] += 1
+                    token_usage_tracker.record_saved(140)
                     continue
+            # 19 类软件/9 类游戏词库 + 路径名反推：具备程序特征时 0 Token 秒封包；纯文档或模糊命中则带 catalog_hint 交由 AI 裁决
+            hint = infer_software_collective_hint(
+                str(prof.get("name") or ""),
+                str(prof.get("path") or ""),
+                prof.get("sample_files"),
+                prof.get("sample_subdirs"),
+            )
+            if hint and hint["has_program_signals"] and int(prof.get("file_count", 0)) > 0 and int(prof.get("subdir_count", 0)) <= 12:
+                u_risk_info = assess_local_uninstall_risk(str(prof.get("name") or ""), str(prof.get("path") or ""), prof.get("sample_files"))
+                sub_c = hint["sub_category"]
+                decisions[did] = {
+                    "dir_id": did,
+                    "is_collective": True,
+                    "collective_type": "游戏资产集体" if hint["domain"] == "游戏" else "独立软件集体",
+                    "category": hint["category"],
+                    "sub_category": sub_c,
+                    "uninstall_risk": u_risk_info["uninstall_risk"],
+                    "recommended_subpath": f"{sub_c}/{prof.get('name')}",
+                    "reason": f"命中路径反推与程序特征 ({sub_c}: {hint['matched_keyword']})",
+                    "confidence": 0.94,
+                    "_from_cache": True,
+                }
+                if u_risk_info["is_system_dependency"] and prof.get("path"):
+                    add_to_system_blacklist(str(prof["path"]), reason=u_risk_info["risk_reason"], auto=True)
+                stats["cache_hits"] += 1
+                token_usage_tracker.record_saved(140)
+                continue
+            if hint:
+                prof = dict(prof)
+                prof["_catalog_hint"] = f"{hint['sub_category']}({hint['matched_keyword']})"
             pending_profiles.append(prof)
 
         if not pending_profiles:
             return decisions, stats
 
+        # 本地家族折叠（如 IT资产管理2026 / 2026副本 / 2026-1 只送 1 份代表样本，省 Token 并保证同族同归类）
+        rep_profiles, family_map = fold_directory_profiles_by_family(pending_profiles)
+        stats["family_folded"] = max(0, len(pending_profiles) - len(rep_profiles))
+        if stats["family_folded"] > 0:
+            token_usage_tracker.record_saved(stats["family_folded"] * 140)
+        pending_by_id = {p["dir_id"]: p for p in pending_profiles}
+
         endpoint = cls._normalize_base_url(base_url)
         headers = cls._auth_headers(api_key)
 
+        sw_cats = "/".join(SOFTWARE_FUNCTION_CATEGORIES)
+        gm_cats = "/".join(GAME_GENRE_CATEGORIES)
         # 固定前缀 Prompt（利于服务端 KV-Cache 前缀命中，降低首字延迟）
         system_prompt = (
-            "你是资深桌面磁盘空间治理与目录拓扑判别专家。\n"
-            "给定当前层级的一组目录浅层特征，请逐一判断每个目录是否属于「不可拆分的原子合集 (is_collective=true)」，"
-            "并给出精准高阶分类。\n"
-            "判别铁律：\n"
-            "1. is_collective=true（合集，立即整包封印、不再展开内部）："
-            "独立软件/绿色便携工具、单个游戏本体、单个代码/科研/设计项目、单个角色/Live2D/AI模型包、"
-            "单个业务账套/发票/专题资料包、单个历史快照备份、或应用/工具链缓存目录。\n"
-            "2. is_collective=false（非合集，需要继续下钻扫描内部子目录）："
-            "泛式分类大抽屉（如 项目、软件、游戏、设计、视频、备份、资料、Tools、Apps、MovedApps 等）、"
-            "下载/安装包汇总池、多项目/多软件父目录、纯年份/季度分组目录（如 2025/2026）、"
-            "通用杂项/暂存目录（新建文件夹、待整理、temp、misc）。\n"
-            "3. category 必须从以下标准分类中择一："
-            "「代码项目与依赖 (Dev & Code)」「软件安装与程序 (Apps & Installers)」"
-            "「图像设计与模型 (Design & Models)」「文档报表与账套 (Docs & Business)」"
-            "「音视频与多媒体 (Media & Videos)」「归档包与系统镜像 (Archives & Images)」"
-            "「游戏娱乐与资产 (Games & Entertainment)」「系统运行与临时缓存 (System & Temp)」"
-            "「其他与通用文件 (Misc & General)」。\n"
-            "严格只输出 JSON 对象，格式：\n"
-            '{"decisions":[{"dir_id":"d_0","is_collective":true,"collective_type":"独立软件集体|开发工程集体|游戏资产集体|设计模型集体|业务账套集体|历史快照集体|缓存集体|分类容器","category":"标准分类","recommended_subpath":"1~2级归档子路径","reason":"20字内简明依据","confidence":0.92}]}'
+            "你是资深 Windows 系统空间治理与人类化分类专家。\n"
+            "给定当前层级的一组目录浅层特征，请判断：\n"
+            "1. is_collective=true（原子合集，立即封印不再下钻）：独立软件/绿色工具、单个游戏本体、单个代码/科研/设计项目、单个角色/Live2D/AI模型包、单个业务专题/项目目录（含年份/副本变体）、历史快照或缓存目录。\n"
+            "2. is_collective=false（分类容器，需继续下钻）：泛式大抽屉（项目、软件、游戏、设计、视频、备份、资料、Tools、Apps、MovedApps 等）、下载池、纯年份分组（2025/2026）、暂存杂项（新建文件夹/temp/misc）。\n"
+            "3. 人类化精细分类与路径反推：结合 parent（厂商/容器目录）、英文缩写/拼音及 catalog_hint 反推真实软件归属（区分程序本体与同名文档备份）；软件取 sub_category=[" + sw_cats + "]；游戏取 [" + gm_cats + "]；业务/个人项目按人类思维提炼真实主题（如「IT资产管理2026副本」取「资产管理类」而非笼统「财务」），recommended_subpath 体现该主题。\n"
+            "4. 系统卸载风险 uninstall_risk：判断卸载或删除它是否会导致系统死机/蓝屏/断网/模块缺失（运行库/驱动/输入法宿主/虚拟网卡代理/安全组件/公共SDK 标为「系统依赖-高危禁删」；普通工具标「安全可卸」或「需先退出进程」）。\n"
+            "严格只输出 JSON：\n"
+            '{"decisions":[{"dir_id":"d_0","is_collective":true,"collective_type":"独立软件集体|开发工程集体|游戏资产集体|设计模型集体|业务账套集体|历史快照集体|缓存集体|分类容器","category":"标准大类","sub_category":"精细功能子类或人类主题类","uninstall_risk":"安全可卸|需先退出进程|系统依赖-高危禁删","recommended_subpath":"1~2级归档子路径","reason":"20字内依据","confidence":0.92}]}'
         )
 
         batches = [
-            pending_profiles[i:i + max(1, batch_size)]
-            for i in range(0, len(pending_profiles), max(1, batch_size))
+            rep_profiles[i:i + max(1, batch_size)]
+            for i in range(0, len(rep_profiles), max(1, batch_size))
         ]
         lock = threading.Lock()
         done_batches = 0
@@ -383,8 +474,9 @@ class AIService:
             if cancel_check and not cancel_check():
                 return
 
-            compact_items = [
-                {
+            compact_items = []
+            for p in batch:
+                c_item: Dict[str, Any] = {
                     "dir_id": p["dir_id"],
                     "name": p["name"],
                     "parent": p.get("parent", ""),
@@ -395,13 +487,16 @@ class AIService:
                     "sample_subdirs": (p.get("sample_subdirs") or [])[:6],
                     "exts": (p.get("ext_top") or [])[:4],
                 }
-                for p in batch
-            ]
+                if p.get("family_variants"):
+                    c_item["family_variants"] = p["family_variants"]
+                if p.get("_catalog_hint"):
+                    c_item["catalog_hint"] = p["_catalog_hint"]
+                compact_items.append(c_item)
             compact_json = json.dumps(compact_items, ensure_ascii=False, separators=(",", ":"))
 
             payload = cls._build_chat_payload(
                 model, system_prompt, f"待裁决目录列表({len(batch)}项):\n{compact_json}",
-                temperature=0.1, max_tokens=min(2400, 140 * len(batch) + 200), json_mode=True,
+                temperature=0.1, max_tokens=min(2400, 150 * len(batch) + 200), json_mode=True,
             )
 
             ok, res = cls._execute_with_retry(
@@ -423,24 +518,51 @@ class AIService:
                         did = str(d.get("dir_id") or "")
                         if did not in prof_by_id:
                             continue
-                        norm_dec = {
+                        u_risk = str(d.get("uninstall_risk") or "安全可卸")
+                        sub_cat = str(d.get("sub_category") or "")
+                        base_dec = {
                             "dir_id": did,
                             "is_collective": bool(d.get("is_collective", False)),
                             "collective_type": str(d.get("collective_type") or "实体集体"),
                             "category": str(d.get("category") or "其他与通用文件 (Misc & General)"),
+                            "sub_category": sub_cat,
+                            "uninstall_risk": u_risk,
                             "recommended_subpath": str(d.get("recommended_subpath") or ""),
                             "reason": str(d.get("reason") or "AI 逐层语义判别"),
                             "confidence": float(d.get("confidence", 0.8) or 0.8),
                             "_from_cache": False,
                         }
-                        decisions[did] = norm_dec
+                        # 扇出给同家族所有变体成员（0 额外 Token）
+                        for m_id in family_map.get(did, [did]):
+                            m_dec = dict(base_dec)
+                            m_dec["dir_id"] = m_id
+                            m_dec["_family_folded"] = (m_id != did)
+                            decisions[m_id] = m_dec
+                            m_prof = pending_by_id.get(m_id)
+                            if m_prof and u_risk == "系统依赖-高危禁删" and m_prof.get("path"):
+                                add_to_system_blacklist(str(m_prof["path"]), reason=base_dec["reason"], auto=True)
                         stats["llm_judged"] += 1
-                        if cache_enabled and norm_dec["confidence"] >= 0.70:
+                        if cache_enabled and base_dec["confidence"] >= 0.70:
                             ai_audit_cache.put(
                                 _profile_cache_key(prof_by_id[did]),
-                                norm_dec,
+                                base_dec,
                                 task_type="dir_collective_judge",
                                 ttl_seconds=7 * 24 * 3600,
+                            )
+                        # AI 研判出高置信度独立软件/游戏合集时，自动反哺路径别名知识库，提升后续命中率
+                        if (
+                            cache_enabled
+                            and base_dec["is_collective"]
+                            and base_dec["confidence"] >= 0.80
+                            and base_dec["collective_type"] in ("独立软件集体", "游戏资产集体")
+                            and sub_cat
+                        ):
+                            _prof = prof_by_id[did]
+                            record_ai_learned_path_alias(
+                                str(_prof.get("name") or ""),
+                                str(_prof.get("parent") or ""),
+                                sub_cat,
+                                domain="游戏" if base_dec["collective_type"] == "游戏资产集体" else "软件",
                             )
             else:
                 with lock:
@@ -1172,6 +1294,7 @@ class AIService:
 
                 if resp.status_code == 200:
                     resp_json = resp.json()
+                    AIService._record_response_tokens(resp_json, kwargs.get("json"), task_desc or method.upper(), str(model_name))
                     if validator:
                         is_valid, val_err, parsed_data = validator(resp_json)
                         if not is_valid:

@@ -512,61 +512,25 @@ def test_home_view_deduplicates_migrate_button_in_favor_of_archive():
 
 
 def test_scanned_collectives_auto_sink_to_app_topology_and_notify_ui(tmp_path, monkeypatch):
-    """验证扫描完毕后新识别合集自动实时下沉至应用拓扑（过滤缓存目录、发出实时事件并支持移除）。"""
+    """验证扫描不再向应用管理下沉脏数据，并自动清理历史下沉文件；支持系统自查更新与全选清空。"""
     from app.core import registry_detector as rd
-    from app.core.events import event_bus
+    from app.core.unified_scanner import UnifiedScanner
 
-    app = QApplication.instance() or QApplication(sys.argv)
     iso_file = tmp_path / "scanned_collectives.json"
+    iso_file.write_text('[{"path": "C:\\\\FakeDirtyApp", "name": "Dirty"}]', encoding="utf-8")
+    ignored_file = tmp_path / "ignored_apps.json"
     monkeypatch.setattr(rd, "SCANNED_COLLECTIVES_PERSIST_FILE", iso_file)
+    monkeypatch.setattr(rd, "IGNORED_APPS_PERSIST_FILE", ignored_file)
     rd.RegistryAppDetector._cached_apps = None
     rd.RegistryAppDetector._cached_roots_sorted = None
 
-    events_received = []
-    event_bus.app_topology_updated.connect(lambda a, tot: events_received.append((a, tot)))
+    # 1. 扫描不再下沉到应用管理
+    assert UnifiedScanner._sink_collectives_to_app_topology([object()]) == 0
 
-    fake_app_dir = tmp_path / "BlenderPortable"
-    fake_app_dir.mkdir()
-    fake_cache_dir = tmp_path / "node_modules"
-    fake_cache_dir.mkdir()
-
-    added = rd.RegistryAppDetector.register_scanned_collectives(
-        [
-            {
-                "name": "BlenderPortable",
-                "path": str(fake_app_dir),
-                "is_directory_collective": True,
-                "collective_type": "便携绿色软件",
-                "category": "软件安装与程序 (Apps & Installers)",
-                "collective_info": {"software_name": "Blender Portable", "collective_type": "便携绿色软件"},
-            },
-            {
-                "name": "node_modules",
-                "path": str(fake_cache_dir),
-                "is_directory_collective": True,
-                "collective_type": "开发依赖缓存",
-                "category": "缓存与开发依赖",
-                "collective_info": {"is_cache": True},
-            },
-        ],
-        emit_event=True,
-        persist_file=iso_file,
-    )
-    app.processEvents()
-
-    assert added == 1
-    assert len(events_received) >= 1 and events_received[-1][0] == 1
-
+    # 2. 历史扫描下沉文件自动清空，且不再加载 ai_scanned
     apps = rd.RegistryAppDetector.get_installed_apps(force_reload=True)
-    low_app = os.path.normcase(os.path.normpath(str(fake_app_dir)))
-    low_cache = os.path.normcase(os.path.normpath(str(fake_cache_dir)))
-    assert low_app in apps and apps[low_app].source == "ai_scanned"
-    assert low_cache not in apps
-
-    # 支持从应用拓扑中手动移除下沉条目
-    assert rd.RegistryAppDetector.remove_scanned_collective(str(fake_app_dir), persist_file=iso_file) is True
-    apps_after = rd.RegistryAppDetector.get_installed_apps(force_reload=True)
-    assert low_app not in apps_after
+    assert iso_file.read_text(encoding="utf-8") == "[]"
+    assert all(a.source != "ai_scanned" for a in apps.values())
 
 
 def test_all_scan_modules_unified_to_bfs_ai_and_quick_organize_has_progress_bar():

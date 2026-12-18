@@ -22,15 +22,35 @@ from app.utils.logger import app_logger
 _SYSTEM_NON_COLLECTIVE = {
     "downloads", "download", "下载", "我的下载", "下载内容", "安装包", "软件安装包", "安装程序",
     "desktop", "桌面", "documents", "文档", "user", "users", "administrator",
-    "program files", "program files (x86)", "appdata", "local", "roaming",
+    "program files", "program files (x86)", "programdata", "appdata", "local", "locallow", "roaming", "programs",
     "$recycle.bin", "system volume information", "windows", "perflogs", "recovery", "boot",
 }
+_FAST_CACHE_DATA_DIRS = {
+    "dxcache", "glcache", "nv_cache", "nvcache", "computecache", "optixcache",
+    "shadercache", "ushaderprecache", "code cache", "gpucache", "dawn-cache",
+    "dawngraphitecache", "indexeddb", "service worker", "crashpad", "crashdumps",
+    "cryptneturlcache", "inetcache", "webcache", "pip", "uv", "npm", "pnpm-cache",
+    "pnpm-store", "yarn", "cargo", "nuget", "gradle", "maven", "huggingface",
+    "ollama", "windowsapps", "packages", "search",
+}
+_APP_CONTAINER_MARKERS = (
+    "\\appdata\\local\\", "\\appdata\\roaming\\", "\\appdata\\locallow\\",
+    "\\programdata\\", "\\program files\\", "\\program files (x86)\\",
+)
 _HARD_MANIFESTS = {
     "package.json", "pom.xml", "cargo.toml", "go.mod", "pyproject.toml",
     "requirements.txt", "pyvenv.cfg", "cmakelists.txt", "build.gradle",
     "build.gradle.kts", "pubspec.yaml", "composer.json", "gemfile", "project.godot",
 }
 _BACKUP_ARCHIVE_EXTS = {".zip", ".tar", ".gz", ".7z", ".rar", ".iso"}
+# 第5层及以下仅保留的常用软件/压缩包与Office办公文件扩展名
+_DEPTH5_APP_EXTS = {".exe", ".msi", ".msix", ".appx"}
+_DEPTH5_KEEP_EXTS = _DEPTH5_APP_EXTS | {".zip", ".7z", ".rar", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".pdf", ".wps", ".et", ".dps", ".csv"}
+# 威联通 Qsync / 群晖 / Syncthing / 坚果云等在多目录生成的同步元数据目录（扫描自动忽略）
+_SYNC_META_DIR_NAMES = {
+    ".qsync", "qsync", ".synologyworkingdirectory", "@eadir",
+    ".stfolder", ".stversions", ".sync", ".nutstore",
+}
 
 
 def _real_dir_key(path_str: str, is_link_hint: Optional[bool] = None) -> str:
@@ -107,11 +127,12 @@ class UnifiedScanner:
     @staticmethod
     def _make_ignore_checker(ignore_folders: Optional[List[str]]) -> Callable[[str], bool]:
         norms = [os.path.normcase(os.path.normpath(ig)) for ig in (ignore_folders or []) if ig.strip()]
-        if not norms:
-            return lambda _p: False
 
         def _is_ignored(path_str: str) -> bool:
             c = os.path.normcase(os.path.normpath(path_str))
+            base = os.path.basename(c)
+            if base in _SYNC_META_DIR_NAMES and ("program files" not in c):
+                return True
             return any(c == ig or c.startswith(ig + os.sep) for ig in norms)
 
         return _is_ignored
@@ -119,9 +140,41 @@ class UnifiedScanner:
     @staticmethod
     def _safe_detect_collective(p_dir: str, cache: Dict[str, Optional[Dict[str, Any]]]):
         try:
-            return AppDetector.detect_directory_collective(p_dir, cache=cache)
+            res = AppDetector.detect_directory_collective(p_dir, cache=cache)
         except TypeError:
-            return AppDetector.detect_directory_collective(p_dir)
+            res = AppDetector.detect_directory_collective(p_dir)
+        if res:
+            return res
+        # 软件平台名单 + 路径名反推合集兜底（要求目录具备程序/工具特征，不误封纯文档目录）
+        try:
+            from app.core.software_catalog import infer_software_collective_hint
+            d_name = os.path.basename(os.path.normpath(p_dir))
+            s_files, s_dirs = [], []
+            with os.scandir(p_dir) as it:
+                for idx, ent in enumerate(it):
+                    if idx >= 40:
+                        break
+                    if ent.is_dir(follow_symlinks=False):
+                        s_dirs.append(ent.name)
+                    else:
+                        s_files.append(ent.name)
+            hint = infer_software_collective_hint(d_name, p_dir, s_files, s_dirs)
+            if hint and hint["has_program_signals"]:
+                c_info = {
+                    "is_collective": True,
+                    "collective_type": "游戏资产集体" if hint["domain"] == "游戏" else "独立软件集体",
+                    "type": "游戏资产集体" if hint["domain"] == "游戏" else "独立软件集体",
+                    "suggested_category": hint["category"],
+                    "sub_category": hint["sub_category"],
+                    "software_name": d_name,
+                    "recommended_subpath": f"{hint['sub_category']}/{d_name}",
+                    "reason": f"软件目录反推命中 ({hint['sub_category']}: {hint['matched_keyword']})",
+                }
+                cache[p_dir] = c_info
+                return c_info
+        except Exception:
+            pass
+        return None
 
     @staticmethod
     def _fast_file_meta(file_path: str, file_name: str, f_ext: str):
@@ -209,22 +262,8 @@ class UnifiedScanner:
 
     @staticmethod
     def _sink_collectives_to_app_topology(results: List[AssetUnit], log_cb: Optional[Callable] = None) -> int:
-        try:
-            collectives = [a for a in results if getattr(a, "is_collective", False)]
-            if not collectives:
-                return 0
-            from app.core.registry_detector import RegistryAppDetector
-            added = RegistryAppDetector.register_scanned_collectives(collectives, emit_event=True)
-            if added > 0 and log_cb:
-                msg = f"📌 已自动下沉 {added} 个新识别合集至「应用管理」拓扑索引库"
-                try:
-                    log_cb(msg, "success")
-                except TypeError:
-                    log_cb(msg)
-            return added
-        except Exception as e:
-            app_logger.debug("扫描合集下沉应用拓扑失败: %s", e)
-            return 0
+        """已停用扫描自动下沉：离线扫描与 AI 扫描均不再向应用管理写入目录，改由软件平台库与系统自查更新列表。"""
+        return 0
 
     @classmethod
     def scan_directory(
@@ -301,6 +340,8 @@ class UnifiedScanner:
                                 if on_ignore_callback:
                                     on_ignore_callback(entry.path)
                                 continue
+                            if depth >= 5 and os.path.splitext(entry.name)[1].lower() not in _DEPTH5_KEEP_EXTS:
+                                continue
                             asset, fsz = cls._build_file_asset(entry, root, curr_umb, curr_bcat, scan_ts_ms, total_files)
                             results.append(asset)
                             total_files += 1
@@ -340,6 +381,8 @@ class UnifiedScanner:
                             total_bytes += cb
                             visited.add(real_d)
                             continue
+                    if depth + 1 >= 5 and not cls._dir_has_depth5_target(d_path):
+                        continue
                     stack.append((d_path, curr_umb, curr_bcat, depth + 1))
 
                 now = time.time()
@@ -352,9 +395,35 @@ class UnifiedScanner:
 
         log_fn = app_logger.debug if silent else app_logger.info
         log_fn(f"统一扫描完成！共提炼资产单元: {len(results)} 项 (涵盖物理文件: {total_files} 项, 总容量: {format_size(total_bytes)})")
-        if prune_collectives and not (cancel_check and not cancel_check()):
-            cls._sink_collectives_to_app_topology(results, log_cb=None if silent else app_logger.info)
         return results
+
+    @staticmethod
+    def _dir_has_depth5_target(dir_path: str) -> bool:
+        """第5层及以下快速探测：目录自身或其1层子目录是否含常用软件(.exe/.msi/zip)或Office办公文件。"""
+        try:
+            sub_dirs: List[str] = []
+            with os.scandir(dir_path) as it:
+                for idx, ent in enumerate(it):
+                    if idx >= 120:
+                        break
+                    if ent.is_file(follow_symlinks=False):
+                        if os.path.splitext(ent.name)[1].lower() in _DEPTH5_KEEP_EXTS:
+                            return True
+                    elif ent.is_dir(follow_symlinks=False) and len(sub_dirs) < 20:
+                        sub_dirs.append(ent.path)
+            for sd in sub_dirs:
+                try:
+                    with os.scandir(sd) as sub_it:
+                        for j, sub_ent in enumerate(sub_it):
+                            if j >= 60:
+                                break
+                            if sub_ent.is_file(follow_symlinks=False) and os.path.splitext(sub_ent.name)[1].lower() in _DEPTH5_KEEP_EXTS:
+                                return True
+                except (OSError, PermissionError):
+                    continue
+        except (OSError, PermissionError):
+            pass
+        return False
 
     @staticmethod
     def _peek_shallow_dir_profile(dir_path: str, parent_name: str, depth: int, dir_id: str) -> Optional[Dict[str, Any]]:
@@ -397,7 +466,7 @@ class UnifiedScanner:
             return None
         top_exts = [f"{ext}({cnt})" for ext, cnt in sorted(ext_counts.items(), key=lambda x: x[1], reverse=True)[:5]]
         return {
-            "dir_id": dir_id, "name": os.path.basename(dir_path) or dir_path, "parent": parent_name,
+            "dir_id": dir_id, "name": os.path.basename(dir_path) or dir_path, "path": dir_path, "parent": parent_name,
             "depth": depth, "file_count": file_count, "subdir_count": subdir_count,
             "sample_files": sample_files, "sample_subdirs": sample_subdirs, "ext_top": top_exts,
             "has_hard_manifest": has_hard_manifest, "shallow_bytes": shallow_bytes,
@@ -412,6 +481,7 @@ class UnifiedScanner:
         max_depth: int = 32, ai_max_depth: int = 4, max_assets_limit: int = 200000,
         on_ignore_callback: Optional[Callable[[str], None]] = None, silent: bool = False,
     ) -> List[AssetUnit]:
+        ai_max_depth = min(max(1, int(ai_max_depth)), 4)
         """BFS 逐层 AI 协同合集裁决扫描引擎：合集立即剪枝封包，非合集继续下钻循环研判。"""
         from app.config import app_config
         from app.core.ai_service import AIService
@@ -429,7 +499,8 @@ class UnifiedScanner:
         llm_model = str(llm_cfg.get("model") or "").strip()
 
         if not (llm_base_url and llm_api_key and llm_model and prune_collectives):
-            _emit_log("未检测到可用 AI 模型配置，自动使用本地高速规则引擎执行扫描", "info")
+            missing = [k for k, v in (("base_url", llm_base_url), ("api_key", llm_api_key), ("model", llm_model)) if not v]
+            _emit_log(f"未检测到可用 AI 模型配置（缺少: {','.join(missing) or '未开启合集裁决'}），自动使用本地高速规则引擎执行扫描", "info")
             return cls.scan_directory(
                 root_paths=root_paths, prune_collectives=prune_collectives,
                 skip_system_protected=skip_system_protected, ignore_folders=ignore_folders,
@@ -522,6 +593,8 @@ class UnifiedScanner:
                                 if on_ignore_callback:
                                     on_ignore_callback(entry.path)
                                 continue
+                            if depth >= 5 and os.path.splitext(entry.name)[1].lower() not in _DEPTH5_KEEP_EXTS:
+                                continue
                             asset, fsz = cls._build_file_asset(entry, s_root, curr_umb, curr_bcat, scan_ts_ms, total_files)
                             results.append(asset)
                             total_files += 1
@@ -565,6 +638,20 @@ class UnifiedScanner:
                     if profile is None:
                         continue
 
+                    if d_low in _FAST_CACHE_DATA_DIRS:
+                        c_info = {
+                            "is_collective": True, "is_cache": True,
+                            "collective_type": "缓存与系统数据集体",
+                            "software_name": d_name, "directory_name": d_name,
+                            "suggested_category": "系统垃圾与临时缓存 (Temp & Cache)" if d_low not in {"windowsapps", "packages", "ollama", "huggingface"} else "软件安装与程序 (Apps & Installers)",
+                            "recommended_subpath": f"缓存与系统数据/{d_name}",
+                            "reason": f"C盘高频巨型缓存/数据容器 [{d_name}] 0ms 强封包防碎片泄漏",
+                        }
+                        asset = _seal_and_track(d_path, d_name, s_root, curr_umb, curr_bcat, c_info, False)
+                        visited.add(real_d)
+                        local_sealed += 1
+                        continue
+
                     if profile["has_hard_manifest"] or d_low in {"node_modules", ".git", ".venv", "venv"}:
                         c_info = cls._safe_detect_collective(d_path, coll_cache)
                         if c_info:
@@ -586,7 +673,12 @@ class UnifiedScanner:
                             visited.add(real_d)
                             local_sealed += 1
                         else:
-                            next_frontier.append((d_path, s_root, curr_umb, curr_bcat, next_depth))
+                            # 第5层起不再扫描除了常用软件(.exe/zip)及Office办公文件外的不相关目录
+                            has_target_ext = bool(set(profile.get("ext_top") or ()) & _DEPTH5_KEEP_EXTS) or any(
+                                os.path.splitext(sf)[1].lower() in _DEPTH5_KEEP_EXTS for sf in (profile.get("sample_files") or ())
+                            )
+                            if has_target_ext or (next_depth == 5 and int(profile.get("subdir_count", 0)) > 0 and cls._dir_has_depth5_target(d_path)):
+                                next_frontier.append((d_path, s_root, curr_umb, curr_bcat, next_depth))
 
                 now = time.time()
                 if progress_callback and (now - last_cb >= 0.08):
@@ -596,13 +688,13 @@ class UnifiedScanner:
             if ai_batch and not (cancel_check and not cancel_check()):
                 ai_level = curr_level + 1
                 overflow = []
-                if ai_level >= 2 and len(ai_batch) > 60:
+                if ai_level >= 2 and len(ai_batch) > 160:
                     ai_batch.sort(
                         key=lambda x: int(x[0].get("shallow_bytes", 0)) + int(x[0].get("subdir_count", 0)) * 65536 + int(x[0].get("file_count", 0)) * 4096,
                         reverse=True,
                     )
-                    overflow, ai_batch = ai_batch[60:], ai_batch[:60]
-                    _emit_log(f"⚡ [第{ai_level}层·高速限流] 候选目录达 {60 + len(overflow)} 个，Top 60 提交 AI 裁决，其余 {len(overflow)} 个小目录 0ms 本地快判", "info")
+                    overflow, ai_batch = ai_batch[160:], ai_batch[:160]
+                    _emit_log(f"⚡ [第{ai_level}层·高速限流] 候选目录达 {160 + len(overflow)} 个，Top 160 提交 AI 裁决，其余 {len(overflow)} 个小目录本地快判封包", "info")
 
                 msg_ai = f"第 {ai_level} 层 AI 裁决: 正在并发研判 {len(ai_batch)} 个目录是否合集与归类..."
                 _emit_log(msg_ai, "info")
@@ -615,12 +707,24 @@ class UnifiedScanner:
                     progress_callback=(lambda txt: phase_progress_callback(min(43.0, 10.0 + curr_level * 7.5), f"第 {ai_level} 层 | {txt}")) if phase_progress_callback else None,
                     cancel_check=cancel_check,
                 )
-                _emit_log(f"第 {ai_level} 层 AI 裁决返回: 共 {ai_stats['total']} 项 (语义缓存直通 {ai_stats['cache_hits']} 项, 模型实时研判 {ai_stats['llm_judged']} 项)", "info")
+                folded_note = f", 家族折叠省 {ai_stats['family_folded']} 项" if ai_stats.get("family_folded") else ""
+                _emit_log(f"第 {ai_level} 层 AI 裁决返回: 共 {ai_stats['total']} 项 (语义缓存直通 {ai_stats['cache_hits']} 项, 模型实时研判 {ai_stats['llm_judged']} 项{folded_note})", "info")
 
                 for prof, d_path, real_d, s_root, curr_umb, curr_bcat in overflow:
                     if cancel_check and not cancel_check():
                         break
                     c_info = cls._safe_detect_collective(d_path, coll_cache)
+                    if not c_info:
+                        low_dp = os.path.normcase(d_path)
+                        if any(m in low_dp for m in _APP_CONTAINER_MARKERS) and (int(prof.get("file_count", 0)) > 0 or int(prof.get("subdir_count", 0)) > 0):
+                            c_info = {
+                                "is_collective": True,
+                                "collective_type": "应用数据与组件集体",
+                                "software_name": prof["name"], "directory_name": prof["name"],
+                                "suggested_category": "软件安装与程序 (Apps & Installers)",
+                                "recommended_subpath": f"应用数据/{prof['name']}",
+                                "reason": "应用/系统数据容器目录兜底封包，防止下钻碎片爆炸",
+                            }
                     if c_info:
                         _seal_and_track(d_path, prof["name"], s_root, curr_umb, curr_bcat, c_info, False)
                         visited.add(real_d)
@@ -638,6 +742,8 @@ class UnifiedScanner:
                                 "is_collective": True, "collective_type": verdict.get("collective_type") or "实体集体",
                                 "software_name": d_name, "directory_name": d_name,
                                 "suggested_category": verdict.get("category") or "其他与通用文件 (Misc & General)",
+                                "sub_category": verdict.get("sub_category") or "",
+                                "uninstall_risk": verdict.get("uninstall_risk") or "安全可卸",
                                 "recommended_subpath": verdict.get("recommended_subpath") or "",
                                 "reason": verdict.get("reason") or "AI 逐层裁决为不可拆分合集",
                                 "confidence": verdict.get("confidence", 0.85),
@@ -653,6 +759,8 @@ class UnifiedScanner:
                             if progress_callback:
                                 progress_callback(d_path, total_files, total_bytes)
                         else:
+                            if ai_level >= 4 and not cls._dir_has_depth5_target(d_path):
+                                continue
                             _emit_log(f"📂 [第{ai_level}层·非合集] {d_name} ({verdict.get('reason', '分类容器')}) → 继续下钻第 {ai_level + 1} 层", "info")
                             next_frontier.append((d_path, s_root, curr_umb, curr_bcat, ai_level))
                     else:
@@ -663,6 +771,8 @@ class UnifiedScanner:
                             local_sealed += 1
                             _emit_log(f"🛡️ [第{ai_level}层·本地回退合集] {d_name} → {asset.category} ({asset.file_count:,} 文件, {format_size(asset.size)})", "info")
                         else:
+                            if ai_level >= 4 and not cls._dir_has_depth5_target(d_path):
+                                continue
                             next_frontier.append((d_path, s_root, curr_umb, curr_bcat, ai_level))
 
             if phase_progress_callback:
@@ -679,6 +789,4 @@ class UnifiedScanner:
             f"阶段一 AI 逐层协同扫描完成：共提炼 {len(results):,} 项资产（AI裁决合集 {ai_sealed} 个, 本地快通合集 {local_sealed} 个, 聚合底层文件 {total_files:,} 个, 总计 {format_size(total_bytes)}）",
             "success",
         )
-        if prune_collectives and not (cancel_check and not cancel_check()):
-            cls._sink_collectives_to_app_topology(results, log_cb=_emit_log)
         return results

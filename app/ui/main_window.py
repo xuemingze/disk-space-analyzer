@@ -75,7 +75,7 @@ class MainWindow(QMainWindow):
         title_label = QLabel("空间全景")
         title_label.setObjectName("AppTitleLabel")
 
-        subtitle_label = QLabel("v2.0.6 · 智能空间治理")
+        subtitle_label = QLabel("v2.0.7 · 智能空间治理")
         subtitle_label.setObjectName("AppSubtitleLabel")
 
         brand_text_col.addWidget(title_label)
@@ -179,16 +179,50 @@ class MainWindow(QMainWindow):
         self.nav_btn_group.addButton(self.btn_nav_dedup)
         sidebar_layout.addWidget(self.btn_nav_dedup)
 
-        # 1.5 应用管理
-        self.btn_nav_app_mgr = QPushButton("  应用管理")
+        # 1.5 可展开的「应用管理」主导航（用户沉淀 / 系统自查 / 软件下载平台抓取）
+        self.btn_nav_app_mgr = QPushButton("  应用管理 ▸")
         self.btn_nav_app_mgr.setProperty("class", "NavButton")
         self.btn_nav_app_mgr.setIcon(get_svg_icon("apps"))
         self.btn_nav_app_mgr.setIconSize(icon_sz)
         self.btn_nav_app_mgr.setCursor(QCursor(Qt.PointingHandCursor))
         self.btn_nav_app_mgr.setCheckable(True)
-        self.btn_nav_app_mgr.clicked.connect(lambda: self.switch_view(4))
+        self.btn_nav_app_mgr.clicked.connect(self._on_app_mgr_clicked)
         self.nav_btn_group.addButton(self.btn_nav_app_mgr)
         sidebar_layout.addWidget(self.btn_nav_app_mgr)
+
+        self.app_sub_nav_container = QWidget()
+        self.app_sub_nav_container.setStyleSheet("background: transparent;")
+        app_sub_layout = QVBoxLayout(self.app_sub_nav_container)
+        app_sub_layout.setContentsMargins(0, 0, 0, 2)
+        app_sub_layout.setSpacing(2)
+
+        self.app_sub_btn_group = QButtonGroup(self)
+        self.app_sub_btn_group.setExclusive(True)
+
+        self.btn_app_sub_custom = QPushButton(" 用户沉淀")
+        self.btn_app_sub_custom.setIcon(get_svg_icon("apps", size=14))
+        self.btn_app_sub_system = QPushButton(" 系统自查")
+        self.btn_app_sub_system.setIcon(get_svg_icon("monitor", size=14))
+        self.btn_app_sub_platform = QPushButton(" 软件下载平台抓取")
+        self.btn_app_sub_platform.setIcon(get_svg_icon("globe", size=14))
+
+        self.app_sub_nav_btns = [
+            (self.btn_app_sub_custom, 0),
+            (self.btn_app_sub_system, 1),
+            (self.btn_app_sub_platform, 2),
+        ]
+        for btn, s_idx in self.app_sub_nav_btns:
+            btn.setProperty("class", "SubNavButton")
+            btn.setIconSize(sub_icon_sz)
+            btn.setCursor(QCursor(Qt.PointingHandCursor))
+            btn.setCheckable(True)
+            btn.clicked.connect(lambda _, idx=s_idx: self.switch_view(4, sub_index=idx))
+            self.app_sub_btn_group.addButton(btn)
+            app_sub_layout.addWidget(btn)
+
+        self.btn_app_sub_system.setChecked(True)
+        self.app_sub_nav_container.setVisible(False)
+        sidebar_layout.addWidget(self.app_sub_nav_container)
 
         # 1.6 设置
         self.btn_nav_settings = QPushButton("  设置")
@@ -263,6 +297,17 @@ class MainWindow(QMainWindow):
             self.btn_nav_automation.setText("  自动化中心 ▾")
             self.switch_view(2)
 
+    def _on_app_mgr_clicked(self):
+        """点击应用管理主按钮：切换视图并折叠/展开子菜单"""
+        if self.stacked_widget.currentIndex() == 4:
+            is_visible = self.app_sub_nav_container.isVisible()
+            self.app_sub_nav_container.setVisible(not is_visible)
+            self.btn_nav_app_mgr.setText("  应用管理 ▾" if not is_visible else "  应用管理 ▸")
+        else:
+            self.app_sub_nav_container.setVisible(True)
+            self.btn_nav_app_mgr.setText("  应用管理 ▾")
+            self.switch_view(4, sub_index=1)
+
     def switch_view(self, index: int, sub_index: int = None):
         """路由切换主视图，支持联动自动化中心子页面"""
         self.stacked_widget.setCurrentIndex(index)
@@ -288,6 +333,12 @@ class MainWindow(QMainWindow):
             self.btn_nav_dedup.setChecked(True)
         elif index == 4:
             self.btn_nav_app_mgr.setChecked(True)
+            self.app_sub_nav_container.setVisible(True)
+            self.btn_nav_app_mgr.setText("  应用管理 ▾")
+            target_sub = 1 if sub_index is None else sub_index
+            self.app_manager_view.switch_subpage(target_sub)
+            if 0 <= target_sub < len(self.app_sub_nav_btns):
+                self.app_sub_nav_btns[target_sub][0].setChecked(True)
         elif index == 5:
             self.btn_nav_settings.setChecked(True)
 

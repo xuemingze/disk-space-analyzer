@@ -1,6 +1,8 @@
 import os
 import json
 import copy
+import shutil
+import threading
 from pathlib import Path
 from typing import Dict, Any, List, Optional, Tuple
 
@@ -101,7 +103,11 @@ class ConfigManager:
 
     def __init__(self, config_file: Path = DEFAULT_CONFIG_PATH):
         self.config_file = config_file
+        self._io_lock = threading.RLock()
         self.raw_data = self._load_raw()
+
+    def _backup_file(self) -> Path:
+        return self.config_file.with_suffix(self.config_file.suffix + ".bak")
 
     def _load_raw(self) -> dict:
         if not self.config_file.exists():
@@ -136,20 +142,42 @@ class ConfigManager:
 
             return data
         except Exception as e:
+            bak_file = self._backup_file()
+            if bak_file.exists():
+                try:
+                    with open(bak_file, "r", encoding="utf-8") as bf:
+                        bak_data = json.load(bf)
+                    if isinstance(bak_data, dict):
+                        self._save_raw(bak_data)
+                        print(f"配置文件加载异常({e})，已从备份 {bak_file.name} 自动恢复")
+                        return bak_data
+                except Exception:
+                    pass
             print(f"配置文件加载异常: {e}，重置为默认配置")
-            return {
+            default_data = {
                 "active_profile": "default",
                 "global_config": copy.deepcopy(BASE_CONFIG_SCHEMA),
                 "profiles": copy.deepcopy(BUILTIN_PROFILES)
             }
+            self._save_raw(default_data)
+            return default_data
 
     def _save_raw(self, data: dict):
-        try:
-            self.config_file.parent.mkdir(parents=True, exist_ok=True)
-            with open(self.config_file, "w", encoding="utf-8") as f:
-                json.dump(data, f, indent=4, ensure_ascii=False)
-        except Exception as e:
-            print(f"保存配置文件失败: {e}")
+        with self._io_lock:
+            try:
+                self.config_file.parent.mkdir(parents=True, exist_ok=True)
+                tmp_file = self.config_file.with_name(f"{self.config_file.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+                with open(tmp_file, "w", encoding="utf-8") as f:
+                    json.dump(data, f, indent=4, ensure_ascii=False)
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.replace(tmp_file, self.config_file)
+                try:
+                    shutil.copy2(self.config_file, self._backup_file())
+                except Exception:
+                    pass
+            except Exception as e:
+                print(f"保存配置文件失败: {e}")
 
     @staticmethod
     def _deep_merge(target: dict, source: dict):

@@ -14,6 +14,10 @@ from PySide6.QtGui import QDesktopServices, QAction
 from app.config import app_config, BUILTIN_PROFILES
 from app.core.ai_service import AIService
 from app.core.hash_cache import hash_cache
+from app.core.offline_rules import (
+    get_system_blacklist, add_to_system_blacklist, remove_from_system_blacklist,
+    ensure_default_win_blacklist,
+)
 
 
 class FetchModelsWorker(QThread):
@@ -274,6 +278,37 @@ class SettingsView(QWidget):
         ignore_btn_layout.addWidget(self.src_ignore_lbl)
         ignore_layout.addLayout(ignore_btn_layout)
 
+        # 4.5 系统高危依赖与保护黑名单
+        bl_layout = self._add_group("🛡️ 系统高危依赖与保护黑名单 (System Blacklist)")
+        bl_desc_row = QHBoxLayout()
+        bl_desc = QLabel("AI 或本地引擎识别到的「系统依赖-高危禁删」（运行库/驱动/输入法宿主/虚拟网卡/安全组件/公共SDK）会自动加入此黑名单并严禁删除；您可随时手动增删。")
+        bl_desc.setStyleSheet("color: #71717A; font-size: 12px;")
+        bl_desc.setWordWrap(True)
+        self.blacklist_count_lbl = QLabel("已保护 0 项")
+        self.blacklist_count_lbl.setStyleSheet("color: #DC2626; font-size: 11.5px; font-weight: 600;")
+        bl_desc_row.addWidget(bl_desc, 1)
+        bl_desc_row.addWidget(self.blacklist_count_lbl)
+        bl_layout.addLayout(bl_desc_row)
+
+        self.blacklist_list = QListWidget()
+        self.blacklist_list.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.blacklist_list.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        bl_layout.addWidget(self.blacklist_list)
+
+        bl_btn_row = QHBoxLayout()
+        bl_btn_row.setSpacing(8)
+        for attr, text, slot in (
+            ("add_bl_btn", "📁 加入黑名单...", self.add_blacklist_folder),
+            ("manual_bl_btn", "✏️ 手动输入...", self.manual_add_blacklist_folder),
+            ("del_bl_btn", "🔓 取消/移除选中", self.del_blacklist_folder),
+            ("clear_bl_btn", "🧹 清空全部", self.clear_blacklist_folders),
+        ):
+            btn = self._sec_btn(text, slot)
+            setattr(self, attr, btn)
+            bl_btn_row.addWidget(btn)
+        bl_btn_row.addStretch()
+        bl_layout.addLayout(bl_btn_row)
+
         # 5. 软件与应用识别管理
         app_layout = self._add_group("🎯 软件与应用识别管理 (Installed Apps & Custom Rules)")
         app_desc_layout = QHBoxLayout()
@@ -468,6 +503,48 @@ class SettingsView(QWidget):
         else:
             QMessageBox.warning(self, "无法打开", f"目标路径在磁盘上不存在：\n{path_str}")
 
+    def _refresh_blacklist_ui(self):
+        self.blacklist_list.clear()
+        entries = get_system_blacklist()
+        for e in entries:
+            tag = "自动" if e.get("auto") else "手动"
+            item = QListWidgetItem(f"[{tag}] {e['path']}")
+            item.setData(Qt.UserRole, e["path"])
+            item.setToolTip(f"路径: {e['path']}\n原因: {e.get('reason', '')}")
+            self.blacklist_list.addItem(item)
+        self.blacklist_count_lbl.setText(f"已保护 {len(entries)} 项")
+
+    def add_blacklist_folder(self):
+        dir_path = QFileDialog.getExistingDirectory(self, "选择要加入黑名单保护的目录")
+        if dir_path:
+            add_to_system_blacklist(dir_path, reason="用户手动加入黑名单路径拦截", auto=False)
+            self._refresh_blacklist_ui()
+
+    def manual_add_blacklist_folder(self):
+        text, ok = QInputDialog.getText(self, "手动加入黑名单", "请输入需要禁止删除的完整目录或文件路径:")
+        if ok and text.strip():
+            add_to_system_blacklist(os.path.expandvars(text.strip()), reason="用户手动加入黑名单路径拦截", auto=False)
+            self._refresh_blacklist_ui()
+
+    def del_blacklist_folder(self):
+        selected = self.blacklist_list.selectedItems()
+        if not selected:
+            QMessageBox.information(self, "提示", "请先选中要取消黑名单保护的路径！")
+            return
+        for item in selected:
+            remove_from_system_blacklist(item.data(Qt.UserRole) or "")
+        self._refresh_blacklist_ui()
+
+    def clear_blacklist_folders(self):
+        if self.blacklist_list.count() == 0:
+            return
+        if QMessageBox.question(
+            self, "清空黑名单", f"确定取消全部 {self.blacklist_list.count()} 项黑名单保护吗？",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+        ) == QMessageBox.Yes:
+            app_config.set("system_blacklist", [], level="global")
+            self._refresh_blacklist_ui()
+
     def load_profiles_to_ui(self):
         self.profile_combo.blockSignals(True)
         self.profile_combo.clear()
@@ -621,6 +698,8 @@ class SettingsView(QWidget):
         self.ignore_list.blockSignals(False)
         self._update_source_badge(self.src_ignore_lbl, src)
         self._update_ignore_count()
+        ensure_default_win_blacklist()
+        self._refresh_blacklist_ui()
 
         custom_apps, _ = app_config.get_with_source("custom_app_dirs", default=[])
         self.custom_app_list.clear()
@@ -642,6 +721,23 @@ class SettingsView(QWidget):
         self.fetch_worker.finished_signal.connect(self.on_fetch_models_finished)
         self.fetch_worker.start()
 
+    def _persist_llm_config_silent(self):
+        """将当前大模型配置静默持久化至全局配置（在拉取模型或连通测试通过后立即生效，无需再点保存）"""
+        all_models = [self.model_combo.itemText(i) for i in range(self.model_combo.count())]
+        curr_model = self.model_combo.currentText().strip()
+        if curr_model and curr_model not in all_models:
+            all_models.insert(0, curr_model)
+        base_url = self.base_url_input.text().strip()
+        api_key = self.api_key_input.text().strip()
+        if not base_url:
+            return
+        app_config.set("llm", {
+            "base_url": base_url,
+            "api_key": api_key,
+            "model": curr_model,
+            "available_models": all_models,
+        }, level="global")
+
     def on_fetch_models_finished(self, success: bool, models: List[str], msg: str):
         self.fetch_models_btn.setEnabled(True)
         if success and models:
@@ -652,6 +748,7 @@ class SettingsView(QWidget):
             idx = self.model_combo.findText(curr_model)
             self.model_combo.setCurrentIndex(idx if idx >= 0 else 0)
             self.model_combo.blockSignals(False)
+            self._persist_llm_config_silent()
             self.llm_status_label.setText(f"✅ 成功拉取到 {len(models)} 个可用模型并已装填下拉列表！")
             self.llm_status_label.setStyleSheet("color: #1E9E5A; font-weight: 600;")
             self.model_combo.showPopup()
@@ -678,7 +775,8 @@ class SettingsView(QWidget):
         self.llm_status_label.setText(f"{'✅' if success else '❌'} {msg}")
         self.llm_status_label.setStyleSheet(f"color: {'#1E9E5A' if success else '#DC2626'}; font-weight: 600;")
         if success:
-            QMessageBox.information(self, "连通性测试", "🎉 API 连通性测试通过！模型握手正常。")
+            self._persist_llm_config_silent()
+            QMessageBox.information(self, "连通性测试", "🎉 API 连通性测试通过并已自动保存模型配置！")
         else:
             QMessageBox.warning(self, "连接失败", f"API 连通测试失败:\n{msg}")
 

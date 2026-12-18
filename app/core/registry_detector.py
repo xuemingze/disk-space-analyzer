@@ -1,4 +1,4 @@
-"""Windows 注册表、系统内置、AI 扫描下沉与用户自定义应用拓扑索引引擎。"""
+"""Windows 注册表、系统内置、系统自查与用户自定义应用拓扑索引引擎。"""
 
 import json
 import os
@@ -12,6 +12,7 @@ from app.utils.logger import app_logger
 
 CUSTOM_APPS_PERSIST_FILE = Path.home() / ".disk_space_analyzer" / "custom_apps.json"
 SCANNED_COLLECTIVES_PERSIST_FILE = Path.home() / ".disk_space_analyzer" / "scanned_collectives.json"
+IGNORED_APPS_PERSIST_FILE = Path.home() / ".disk_space_analyzer" / "ignored_apps.json"
 
 _TOPOLOGY_EXCLUDED_DIR_NAMES = {
     "node_modules", "__pycache__", ".venv", "venv", ".git", ".svn", ".hg",
@@ -95,6 +96,28 @@ def save_standalone_custom_apps(custom_items: List[Any]) -> bool:
 
 def load_scanned_collective_entries(persist_file: Optional[Path] = None) -> List[Dict[str, str]]:
     return _read_json_entries(persist_file or SCANNED_COLLECTIVES_PERSIST_FILE, include_meta=True)
+
+
+def load_ignored_app_paths(persist_file: Optional[Path] = None) -> Set[str]:
+    target = persist_file or IGNORED_APPS_PERSIST_FILE
+    try:
+        if target.exists():
+            data = json.loads(target.read_text(encoding="utf-8"))
+            if isinstance(data, list):
+                return {os.path.normcase(os.path.normpath(str(x))) for x in data if str(x).strip()}
+    except Exception:
+        pass
+    return set()
+
+
+def save_ignored_app_paths(paths: Set[str], persist_file: Optional[Path] = None) -> bool:
+    target = persist_file or IGNORED_APPS_PERSIST_FILE
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps(sorted(paths), indent=2, ensure_ascii=False), encoding="utf-8")
+        return True
+    except Exception:
+        return False
 
 
 def save_scanned_collective_entries(entries: List[Dict[str, str]], persist_file: Optional[Path] = None) -> bool:
@@ -184,23 +207,127 @@ class RegistryAppDetector:
         custom_entries = _normalize_entries(cfg_raw + load_standalone_custom_app_entries(), include_meta=False)
         cls._custom_dirs = {}
         cls._custom_names = {}
-        for e in custom_entries:
-            low_p = os.path.normcase(e["path"])
-            cls._custom_dirs[low_p] = e["path"]
-            cls._custom_names[low_p] = e["name"]
-            apps[low_p] = InstalledAppInfo(name=e["name"], install_root=e["path"], publisher="用户自定义沉淀", source="custom")
-
-        for entry in load_scanned_collective_entries():
+        for entry in custom_entries:
             low_p = os.path.normcase(entry["path"])
-            apps.setdefault(low_p, InstalledAppInfo(
-                name=entry["name"], install_root=entry["path"],
-                publisher=entry.get("publisher") or "AI 扫描自动下沉",
-                version=entry.get("version") or "", source="ai_scanned",
-            ))
+            cls._custom_dirs[low_p] = entry["path"]
+            cls._custom_names[low_p] = entry["name"]
+            apps[low_p] = InstalledAppInfo(name=entry["name"], install_root=entry["path"], publisher="用户自定义沉淀", source="custom")
+
+        # 若存在历史“AI扫描下沉”脏数据文件，自动清空（已改为仅由系统自查 + 软件平台机制更新列表）
+        if SCANNED_COLLECTIVES_PERSIST_FILE.exists():
+            try:
+                SCANNED_COLLECTIVES_PERSIST_FILE.write_text("[]", encoding="utf-8")
+            except Exception:
+                pass
+
+        # 过滤用户手动移除/清空的条目
+        ignored = load_ignored_app_paths()
+        if ignored:
+            apps = {k: v for k, v in apps.items() if k not in ignored}
 
         cls._cached_apps = apps
         app_logger.info("已加载已安装软件拓扑索引: 共 %d 款软件", len(apps))
         return apps
+
+    @classmethod
+    def clear_all_apps(cls) -> int:
+        """一键清空当前应用管理列表（清空自定义项、下沉缓存并屏蔽当前已索引项，可通过系统自查恢复）"""
+        current = cls.get_installed_apps(force_reload=False)
+        ignored = load_ignored_app_paths() | set(current.keys())
+        save_ignored_app_paths(ignored)
+        save_standalone_custom_apps([])
+        if SCANNED_COLLECTIVES_PERSIST_FILE.exists():
+            try:
+                SCANNED_COLLECTIVES_PERSIST_FILE.write_text("[]", encoding="utf-8")
+            except Exception:
+                pass
+        try:
+            from app.config import app_config
+            app_config.set("custom_app_dirs", [], level="global")
+        except Exception:
+            pass
+        cls._custom_dirs = {}
+        cls._custom_names = {}
+        cls._cached_apps = {}
+        cls._cached_roots_sorted = []
+        return len(current)
+
+    @classmethod
+    def remove_apps(cls, app_paths: List[str]) -> int:
+        """从应用管理列表移除指定应用（支持自定义与系统索引项屏蔽）"""
+        if not app_paths:
+            return 0
+        norm_targets = {os.path.normcase(os.path.normpath(p)) for p in app_paths if p}
+        ignored = load_ignored_app_paths() | norm_targets
+        save_ignored_app_paths(ignored)
+
+        try:
+            from app.config import app_config
+            cfg_dirs = list(app_config.get("custom_app_dirs", default=[]))
+            updated = [
+                it for it in cfg_dirs
+                if os.path.normcase(os.path.normpath(it.get("path") if isinstance(it, dict) else str(it))) not in norm_targets
+            ]
+            app_config.set("custom_app_dirs", updated, level="global")
+            cls.set_custom_apps(updated)
+        except Exception:
+            pass
+        cls._cached_apps = None
+        cls._cached_roots_sorted = None
+        return len(norm_targets)
+
+    @classmethod
+    def self_check_update_apps(cls) -> Dict[str, int]:
+        """系统自带应用自查 + 软件平台兜底库更新列表（清空屏蔽记录与旧下沉脏数据并重新自查）"""
+        save_ignored_app_paths(set())
+        if SCANNED_COLLECTIVES_PERSIST_FILE.exists():
+            try:
+                SCANNED_COLLECTIVES_PERSIST_FILE.write_text("[]", encoding="utf-8")
+            except Exception:
+                pass
+        apps = cls.get_installed_apps(force_reload=True)
+        # 补充系统 App Paths 自查（仅真实独立应用目录）
+        if sys.platform == "win32":
+            try:
+                import winreg
+                for root, subkey in (
+                    (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths"),
+                    (winreg.HKEY_CURRENT_USER, r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths"),
+                ):
+                    try:
+                        with winreg.OpenKey(root, subkey) as k:
+                            for i in range(winreg.QueryInfoKey(k)[0]):
+                                try:
+                                    exe_name = winreg.EnumKey(k, i)
+                                    with winreg.OpenKey(k, exe_name) as ak:
+                                        p_val = winreg.QueryValueEx(ak, "")[0]
+                                        exe_p = str(p_val).strip("\"' ")
+                                        if not exe_p or not os.path.isfile(exe_p):
+                                            continue
+                                        app_dir = os.path.dirname(os.path.normpath(exe_p))
+                                        low_dir = os.path.normcase(app_dir)
+                                        if len(low_dir) <= 3 or "\\windows\\" in low_dir or low_dir.endswith("\\windows"):
+                                            continue
+                                        if low_dir not in apps:
+                                            disp = os.path.splitext(exe_name)[0]
+                                            apps[low_dir] = InstalledAppInfo(
+                                                name=disp, install_root=app_dir,
+                                                publisher="系统应用自查", source="registry",
+                                            )
+                                except Exception:
+                                    pass
+                    except Exception:
+                        pass
+                cls._cached_apps = apps
+                cls._cached_roots_sorted = None
+            except ImportError:
+                pass
+        try:
+            from app.core.events import event_bus
+            event_bus.publish_app_topology_updated(0, len(apps))
+        except Exception:
+            pass
+        return {"total": len(apps)}
 
     @classmethod
     def register_scanned_collectives(

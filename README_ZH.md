@@ -1,11 +1,11 @@
 # 🚀 空间全景深度分析与 AI 智能文件治理系统 (Disk Space Panorama Analyzer)
 
 [![Platform: Windows](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20(64--bit)-blueviolet.svg)](https://www.microsoft.com/windows)
-[![Release: v2.0.5](https://img.shields.io/badge/Release-v2.0.5-orange.svg)](https://github.com/xuemingze/disk-space-analyzer/releases/latest)
+[![Release: v2.0.7](https://img.shields.io/badge/Release-v2.0.7-orange.svg)](https://github.com/xuemingze/disk-space-analyzer/releases/latest)
 [![AI Engine: BFS AI Adjudication](https://img.shields.io/badge/AI%20Engine-BFS%20Level--by--Level-F08328.svg)](#️-ai-大模型-api-配置指南v205-核心刚需)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![GUI: PySide6 / Qt6](https://img.shields.io/badge/GUI-Warm%20Light%20Qt6-blue.svg)](https://pypi.org/project/PySide6/)
-[![Test Suite: 217+ Passed](https://img.shields.io/badge/Tests-217%2B%20Passing-brightgreen.svg)](./tests/)
+[![Test Suite: 232+ Passed](https://img.shields.io/badge/Tests-232%2B%20Passing-brightgreen.svg)](./tests/)
 
 > **专为 Windows 深度空间分析、BFS 逐层 AI 协同合集识别、一键智能归档与存储生命周期治理打造的桌面客户端**。  
 > 告别 C 盘飘红焦虑、数万散落文件与软件碎片误拆、以及海量重复文件吞噬硬盘！  
@@ -20,13 +20,17 @@
 
 ---
 
-## ✨ v2.0.5 核心亮点一览
+## ✨ v2.0.7 核心亮点一览
 
-- **🧠 BFS 逐层 AI 协同合集裁决（全站统一底座）**：扫描根目录起即由 AI 按层批量并发研判（20 目录/批、5 路并发、Keep-Alive 连接池 + SQLite/LRU 两级语义缓存），合集立即封包剪枝，非合集自动下钻循环判断；覆盖全景扫描、文件整理、自动化中心（快速整理 / 计划任务 / 规则监控）与查重融合全部入口。
-- **📌 扫描合集自动实时下沉至「应用拓扑」**：每次完整扫描结束后，新发现的软件/游戏/工程/模型等有效合集（自动过滤 `node_modules`/临时缓存）实时持久化并下沉至左侧「应用管理」拓扑库（标注 `AI扫描下沉`），下次扫描直接 0ms 复用剪枝。
-- **📜 全链路实时进度与流式任务日志**：任务管理器与日志弹窗实时流式追加逐层 AI 裁决、缓存命中与哈希进度；自动化中心「快速整理」新增后台异步执行与可视化执行进度条。
-- **🎨 暖白极简概览工作台 + 原创小鼠图标**：重构为「概览仪表盘 + 折叠高级配置抽屉 + 全量结果审查工作台」双态布局，底栏精简收敛为更强大的「**一键归档**」（按 AI 规划路径后台并发归档并支持原子回滚）。
-- **⚡ 极速 I/O 与安全底线**：基于 `os.scandir` 高速聚合、批量 SQLite 哈希缓存、UTF-8 子进程安全解码，默认回收站隔离 + 快照一键回滚 + 正在使用文件排他锁保护。
+- **🌐 19 类软件下载平台目录与路径别名反推 (`software_platform_catalog.json`)**：融合 1,640+ 软件名与 930+ 反推路径别名，支持版本号/架构剥离、短词边界防误判及程序结构特征校验，兼顾 0-Token 秒级识别与纯文档目录防误封。
+- **🤖 应用管理三子菜单 & AI 双向协同知识反哺**：
+  - 左侧「应用管理」升级为可展开子菜单：**用户沉淀**、**系统自查**、**软件下载平台抓取**（支持**手动立即抓取更新**与**每天 / 每 7 天 / 每 30 天定时自动更新**）。
+  - 彻底停用扫描向应用管理下沉脏数据；新增 **「🤖 批量研判」**、跨分页 **「选择全部」**、表格分页防卡顿，且单/批量 AI 研判结果实时同步至列表并反哺平台词库。
+- **⚡ C 盘深度扫描强剪枝与十万级列表零卡顿**：
+  - AI 裁决严格封顶第 4 层；**第 5 层起不再扫描除了常用软件（`.exe`/`.msi`/`.zip`/`.7z`/`.rar`）及 Office 办公文件外的不相关目录和文件**。
+  - C 盘高频巨型缓存/数据容器（`DXCache`/`GLCache`/`Code Cache`/`uv`/`pip`/`npm`/`WindowsApps`/`Packages`/`Search`）0ms 强封包，并自动忽略威联通 `Qsync`/群晖/Syncthing 等多目录同步元数据。
+  - 精简审查列表列展示（取消「高阶全景分类」与「查重分组」，「修改时间」前移），修复十万级行选择/全选死机。
+- **🛡️ 配置文件原子写入自愈 & 模型连通测试自动保存**：`ConfigManager` 升级为 `RLock` + `fsync` + `os.replace` 原子写入与 `.bak` 异常自愈恢复；设置页拉取模型或连通测试通过后自动保存模型配置。
 
 ---
 
@@ -36,7 +40,8 @@
 
 | 分发包类型 | 适用人群与特点 | 快速下载 |
 | :--- | :--- | :---: |
-| **`DiskSpaceAnalyzer-2.0.5-win64-portable.zip`** | **⭐ 官方推荐（绿色便携版）**。解压到任意目录，双击 `DiskSpaceAnalyzer.exe` 即可运行，无注册表与后台垃圾残留。 | [⬇️ 立即下载 v2.0.5 便携包](https://github.com/xuemingze/disk-space-analyzer/releases/latest/download/DiskSpaceAnalyzer-2.0.5-win64-portable.zip) |
+| **`DiskSpaceAnalyzer-2.0.7-win64-portable.zip`** | **⭐ 官方推荐（绿色便携版）**。解压到任意目录，双击 `DiskSpaceAnalyzer.exe` 即可运行，无注册表与后台垃圾残留。 | [⬇️ 立即下载 v2.0.7 便携包](https://github.com/xuemingze/disk-space-analyzer/releases/latest/download/DiskSpaceAnalyzer-2.0.7-win64-portable.zip) |
+| **`DiskSpaceAnalyzer-2.0.7-win64.exe`** | **单文件独立版**。无需解压，单文件直接运行。 | [⬇️ 立即下载 v2.0.7 单文件版](https://github.com/xuemingze/disk-space-analyzer/releases/latest/download/DiskSpaceAnalyzer-2.0.7-win64.exe) |
 
 * 🖥️ **支持系统**：Windows 10 / 11 64 位操作系统；
 * 🔑 **首次启动必做**：打开左侧 **「⚙️ 设置」** 填入 OpenAI 兼容的 AI API（DeepSeek / MiniMax / 通义千问 / OpenAI / 本地 Ollama 等），即可激活 v2.0.5 完整的 **BFS 逐层 AI 协同合集裁决** 能力；

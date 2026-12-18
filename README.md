@@ -1,11 +1,11 @@
 # 🚀 Disk Space Panorama Analyzer & AI Smart Governance System
 
 [![Platform: Windows](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20(64--bit)-blueviolet.svg)](https://www.microsoft.com/windows)
-[![Release: v2.0.5](https://img.shields.io/badge/Release-v2.0.5-orange.svg)](https://github.com/xuemingze/disk-space-analyzer/releases/latest)
+[![Release: v2.0.7](https://img.shields.io/badge/Release-v2.0.7-orange.svg)](https://github.com/xuemingze/disk-space-analyzer/releases/latest)
 [![AI Engine: BFS AI Adjudication](https://img.shields.io/badge/AI%20Engine-BFS%20Level--by--Level-F08328.svg)](#️-ai-llm-api-configuration-essential-since-v205)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![GUI: PySide6 / Qt6](https://img.shields.io/badge/GUI-Warm%20Light%20Qt6-blue.svg)](https://pypi.org/project/PySide6/)
-[![Test Suite: 217+ Passed](https://img.shields.io/badge/Tests-217%2B%20Passing-brightgreen.svg)](./tests/)
+[![Test Suite: 232+ Passed](https://img.shields.io/badge/Tests-232%2B%20Passing-brightgreen.svg)](./tests/)
 
 > **A high-performance Windows desktop client for deep disk space analysis, BFS level-by-level AI collective adjudication, one-click smart archiving, and storage lifecycle governance.**  
 > Say goodbye to red C: drive alerts, fragmented app/project folders, and duplicated gigabytes eating your disk.  
@@ -20,13 +20,17 @@
 
 ---
 
-## ✨ What's New in v2.0.5
+## ✨ What's New in v2.0.7
 
-- **🧠 Unified BFS Level-by-Level AI Collective Adjudication**: Scans folders level by level from root directories and submits shallow profiles in concurrent batches (20 dirs/batch, up to 5 concurrent Keep-Alive workers + LRU/SQLite semantic cache). Collectives are sealed & pruned immediately; container folders expand to the next depth for further AI judgment. Unified across Panorama Scan, File Organizer, Automation Center (Quick Organize / Scheduler / Watcher), and Dedup & Merge.
-- **📌 Automatic Real-Time Sinking to App Topology**: Once any full scan finishes, newly discovered collectives (portable apps, games, dev projects, asset packs—filtering out `node_modules`/caches/temp dirs) automatically sink into the **App Manager (`AI扫描下沉`)** topology store and refresh live for 0ms pruning on subsequent scans.
-- **📜 Real-Time Progress & Live Streaming Task Logs**: Task Manager & Task Log Dialog now stream timestamped lifecycle, BFS AI adjudication, cache hit, and hashing logs in real time; Quick Organize now runs asynchronously in the background with a dedicated execution progress bar.
-- **🎨 Warm Light Overview Dashboard & Original Mouse Emblem**: Redesigned overview dashboard with collapsible scan settings drawer, streamlined review toolbar unified around **One-Click Archive** (multi-threaded archiving with AI target subpaths & atomic rollback snapshots), and middle-elided long filename display.
-- **⚡ Fast I/O & Rock-Solid Reliability**: `os.scandir` aggregation, batch SQLite hash caching, UTF-8 safe subprocess decoding, Recycle Bin safety defaults, and in-use file lock guards.
+- **🌐 19-Category Software Platform Catalog & Path Inference (`software_platform_catalog.json`)**: Integrates 1,640+ software names and 930+ derived path aliases (`path_aliases`) with boundary-safe normalization and program-signal verification—delivering 0-token fast classification while avoiding false positives on pure document folders.
+- **🤖 Bidirectional AI Knowledge Feedback & Real-Time App Manager Sync**:
+  - Restructured **App Manager** into an expandable sidebar sub-menu: **User Precipitated (用户沉淀)**, **System Self-Check (系统自查)**, and **Platform Crawler (软件下载平台抓取)** with both **Manual Crawl** and **Scheduled Auto-Update** (daily / 7-day / 30-day).
+  - Removed noisy scan-to-app-manager sinking; added **Batch AI Judge (`🤖 批量研判`)**, **Select All**, pagination, and real-time sync from AI Insight dialogs directly back into the table and platform knowledge base.
+- **⚡ C: Drive Deep-Scan Pruning & Zero-Freeze 100k+ Table**:
+  - AI adjudication caps cleanly at depth 4; depth 5+ automatically prunes unrelated folders/files and retains only software installers/archives (`.exe`/`.msi`/`.zip`/`.7z`/`.rar`) and Office documents.
+  - 0ms fast-sealing for C: drive cache/data containers (`DXCache`/`GLCache`/`Code Cache`/`uv`/`pip`/`npm`/`WindowsApps`/`Packages`/`Search`) plus Qsync/Synology/Syncthing sync metadata ignoring.
+  - Streamlined result columns (removed Panorama Category & Dedup Group, moved Modified Time forward) and eliminated `beginResetModel()` stalls on 100,000+ row selections.
+- **🛡️ Atomic Config Recovery & Auto-Saved LLM Verification**: `ConfigManager` now uses `RLock` + `fsync` + `os.replace` atomic writes with automatic `.bak` self-healing; Settings automatically persists verified LLM API credentials right after a successful connection test or model fetch.
 
 ---
 
@@ -36,7 +40,8 @@ No Python installation or external dependencies required:
 
 | Package Type | Highlights & Best For | Download |
 | :--- | :--- | :---: |
-| **`DiskSpaceAnalyzer-2.0.5-win64-portable.zip`** | **⭐ Recommended (Portable Zip)**. Extract anywhere and run `DiskSpaceAnalyzer.exe` with zero system clutter. | [⬇️ Download v2.0.5 Portable Zip](https://github.com/xuemingze/disk-space-analyzer/releases/latest/download/DiskSpaceAnalyzer-2.0.5-win64-portable.zip) |
+| **`DiskSpaceAnalyzer-2.0.7-win64-portable.zip`** | **⭐ Recommended (Portable Zip)**. Extract anywhere and run `DiskSpaceAnalyzer.exe` with zero system clutter. | [⬇️ Download v2.0.7 Portable Zip](https://github.com/xuemingze/disk-space-analyzer/releases/latest/download/DiskSpaceAnalyzer-2.0.7-win64-portable.zip) |
+| **`DiskSpaceAnalyzer-2.0.7-win64.exe`** | **Single-File Executable**. Zero-extraction standalone Windows binary. | [⬇️ Download v2.0.7 Single EXE](https://github.com/xuemingze/disk-space-analyzer/releases/latest/download/DiskSpaceAnalyzer-2.0.7-win64.exe) |
 
 * 🖥️ **OS Support**: Windows 10 / 11 (64-bit);
 * 🔑 **First-Run Setup**: Open **⚙️ Settings** on the left sidebar and enter an OpenAI-compatible AI API (DeepSeek, MiniMax, Qwen, OpenAI, or local Ollama) to unlock v2.0.5's full **BFS Level-by-Level AI Collective Adjudication**;

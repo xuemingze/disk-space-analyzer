@@ -182,6 +182,8 @@ def _pyinstaller_args(onefile: bool, icon: Path | None) -> list[str]:
     for module in EXCLUDED_MODULES:
         args += ["--exclude-module", module]
     args.append("--onefile" if onefile else "--onedir")
+    if (ROOT / "data").exists():
+        args += ["--add-data", f"{ROOT / 'data'}{os.pathsep}data"]
     if icon is not None:
         args += ["--icon", str(icon)]
     return args

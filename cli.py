@@ -83,8 +83,23 @@ def handle_organize(args):
         mode_enum = OrganizeMode.COMPREHENSIVE
 
     options = OrganizeOptions(mode=mode_enum, conflict_policy=args.conflict)
-    print("🤖 正在构建以应用/业务实体为原子单元的树状整理拓扑...")
-    groups = AppDetector.group_files_by_parent_or_tool(scanned_files, dest, options)
+    from app.config import app_config
+    llm_cfg = app_config.get("llm", default={}) or {}
+    base_url = str(llm_cfg.get("base_url") or "").strip()
+    api_key = str(llm_cfg.get("api_key") or "").strip()
+    model = str(llm_cfg.get("model") or "").strip()
+
+    if base_url and api_key and model and not getattr(args, "offline", False):
+        print(f"🤖 正在调用 AI 人类化业务分类引擎 ({model}) 提炼精准业务归类...")
+        from app.core.ai_service import AIService
+        groups = AIService.classify_files_with_ai(
+            base_url=base_url, api_key=api_key, model=model,
+            file_items=scanned_files, destination_root=dest, options=options,
+            progress_callback=lambda msg: print(f"   {msg}"),
+        )
+    else:
+        print("🤖 正在构建以应用/业务实体为原子单元的树状整理拓扑...")
+        groups = AppDetector.group_files_by_parent_or_tool(scanned_files, dest, options)
 
     print(f"\n📊 整理方案总览: 生成 {len(groups)} 个规划组")
     print("--------------------------------------------------")
@@ -155,6 +170,8 @@ def main():
                             help="同名冲突策略")
     org_parser.add_argument("--dry-run", action="store_true", default=False,
                             help="预检模拟运行，仅输出计划不移动文件")
+    org_parser.add_argument("--offline", action="store_true", default=False,
+                            help="强制纯离线规则规划，不调用 AI 大模型")
     org_parser.add_argument("--export", "-e", help="将整理计划导出为 JSON 文件")
 
     # quick

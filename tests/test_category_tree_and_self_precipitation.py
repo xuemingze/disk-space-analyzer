@@ -64,7 +64,7 @@ def test_r1_inplace_edit_f2_and_ai_audit_latency_and_safety():
     assert grid.table_view.verticalHeader().defaultSectionSize() == 44
     assert grid.table_view.verticalHeader().sectionResizeMode(0) == QHeaderView.Fixed
     assert grid.table_view.columnWidth(0) == 50
-    assert grid.table_view.columnWidth(3) == 230
+    assert grid.table_view.columnWidth(2) == 240
 
     # 2. 验证 F2 拦截逻辑
     mock_event = QKeyEvent(QEvent.KeyPress, Qt.Key_F2, Qt.NoModifier)
@@ -401,7 +401,7 @@ def test_adversarial_inplace_edit_rollback_on_failure():
     grid.source_model.dataChanged.connect(lambda tl, br, roles: changed_ranges.append((tl.column(), br.column())))
 
     # 模拟就地编辑为非法系统关键目录
-    idx = grid.source_model.index(0, 3)
+    idx = grid.source_model.index(0, 2)
     with patch("PySide6.QtWidgets.QMessageBox.warning") as mock_warn:
         grid.source_model.setData(idx, "C:/Windows/System32/evil_payload")
 
@@ -412,8 +412,8 @@ def test_adversarial_inplace_edit_rollback_on_failure():
         assert item["suggested_archive_path"] == "Ops_Tools/legit_app"
         assert item["category"] == "运维工具 (DevOps Tools)"
 
-        # 验证 dataChanged 覆盖了整行 (column 0 到 9)，确保分类列与标签列 UI 即时回滚
-        assert any(start == 0 and end >= 8 for start, end in changed_ranges)
+        # 验证 dataChanged 覆盖了整行 (column 0 到 7)，确保规划路径与标签列 UI 即时回滚
+        assert any(start == 0 and end >= 7 for start, end in changed_ranges)
 
     # 验证规则库未被污染
     rules = global_category_manager.get_precipitated_rules()

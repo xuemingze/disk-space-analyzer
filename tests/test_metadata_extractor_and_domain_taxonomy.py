@@ -242,8 +242,8 @@ def test_data_table_deobfuscation_rendering():
     assert "钉钉_9.0.2.exe" in display_name
     assert "8799-2026" in display_name
 
-    # 第三列：呈现建议归档规划路径
-    idx_subpath = model.index(0, 3)
+    # 第二列：呈现建议归档规划路径
+    idx_subpath = model.index(0, 2)
     assert model.data(idx_subpath, Qt.DisplayRole) == "06_办公与通讯"
 
     # 第六列：呈现已还原真实软件铭牌
@@ -351,16 +351,17 @@ def test_table_column_auto_fit_and_rich_tooltips():
     # 填充数据，触发 auto_fit_columns
     grid.populate_data(test_data)
     
-    # 验证动态列宽下限均足够充裕，杜绝 ... 省略号截断
+    # 验证动态列宽下限均足够充裕，杜绝 ... 省略号截断（已取消高阶全景分类与查重分组，修改时间前移）
     assert grid.table_view.columnWidth(1) >= 280 # 资产名称
-    assert grid.table_view.columnWidth(2) >= 180 # 高阶分类
-    assert grid.table_view.columnWidth(3) >= 220 # 规划路径
+    assert grid.table_view.columnWidth(2) >= 220 # 规划路径
+    assert grid.table_view.columnWidth(4) >= 130 # 修改时间
     assert grid.table_view.columnWidth(6) >= 180 # 治理标记/理由
-    assert grid.table_view.columnWidth(9) >= 260 # 绝对路径
+    assert grid.table_view.columnWidth(7) >= 260 # 绝对路径
     
-    # 验证所有 10 列均支持悬浮显示无截断完整信息
+    # 验证所有 8 列均支持悬浮显示无截断完整信息
     model = grid.source_model
-    for col in range(10):
+    assert model._headers == ["勾选", "资产项 / 实体名称", "建议归档规划路径", "占用大小", "修改时间", "治理形态与阶段", "治理标记 / 建议", "完整绝对路径"]
+    for col in range(8):
         tip = model.data(model.index(0, col), Qt.ToolTipRole)
         assert tip is not None and str(tip).strip() != ""
 
