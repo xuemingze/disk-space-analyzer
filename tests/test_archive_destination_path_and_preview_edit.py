@@ -201,38 +201,35 @@ def test_organize_preview_dialog_inplace_editing():
     assert dialog.tree.topLevelItemCount() == 1
     top_item = dialog.tree.topLevelItem(0)
 
-    # 1. 验证第 2 列与第 3 列初始文本与可编辑标志
+    # 1. 验证第 2 列 (目标规划路径) 初始文本与可编辑标志（已删除重复的建议归档分类列）
     assert top_item.flags() & Qt.ItemIsEditable
-    assert top_item.text(2) == "文档与电子书 (Documents & Books)"
-    assert r"发票\8月发票" in top_item.text(3)
+    assert r"发票\8月发票" in top_item.text(2)
 
     # 2. 验证防清空重写契约 (Zero-clearing Rule)
     delegate = dialog.tree_delegate
-    # 模拟编辑第 3 列
-    index_col3 = dialog.tree.model().index(0, 3)
-    editor_col3 = delegate.createEditor(dialog.tree, None, index_col3)
-    delegate.setEditorData(editor_col3, index_col3)
+    # 模拟编辑第 2 列
+    index_col2 = dialog.tree.model().index(0, 2)
+    editor_col2 = delegate.createEditor(dialog.tree, None, index_col2)
+    delegate.setEditorData(editor_col2, index_col2)
 
     # 核心检验：编辑框必须完整预填充原文本，绝不可清空！且处于全选就绪状态
-    assert editor_col3.text() == mock_group["target_root"]
-    assert editor_col3.selectedText() == mock_group["target_root"]
+    assert editor_col2.text() == mock_group["target_root"]
+    assert editor_col2.selectedText() == mock_group["target_root"]
 
-    # 3. 验证就地修改建议归档分类 (第 2 列)
-    # 将分类改为 '发票'
+    # 3. 验证就地修改建议归档分类逻辑仍可防重去冗余
     dialog._on_category_edited(top_item, "发票")
-    assert top_item.text(2) == "发票"
     assert "User" in top_item.text(1)
-    new_t = top_item.text(3).replace("\\", "/")
+    new_t = top_item.text(2).replace("\\", "/")
     # 必须去除 '发票/发票' 重复段
     assert "发票/发票" not in new_t
     assert new_t.endswith("发票/8月发票")
     # sub_items 同步更新
     assert mock_group["sub_items"][0]["target_path"].replace("\\", "/").endswith("发票/8月发票/0801.pdf")
 
-    # 4. 验证就地修改目标规划路径 (第 3 列)
+    # 4. 验证就地修改目标规划路径 (第 2 列)
     custom_target = r"D:\归档备份\财务中心\2026年单据\8月发票"
     dialog._on_path_edited(top_item, custom_target)
-    assert top_item.text(3) == custom_target
+    assert top_item.text(2) == custom_target
     assert mock_group["target_root"] == custom_target
     # 子文件目标相对派生同步更新
     assert mock_group["sub_items"][0]["target_path"] == os.path.join(custom_target, "0801.pdf")

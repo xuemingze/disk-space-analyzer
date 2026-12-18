@@ -388,3 +388,59 @@ def test_settings_auto_persist_llm_on_test_success(tmp_path, monkeypatch):
     assert saved.get("api_key") == "sk-verified-123"
     assert saved.get("model") == "DeepSeek-v4.1-flash-1017"
     view.close()
+
+
+def test_custom_prompt_keep_lnk_and_office_docs(tmp_path):
+    from unittest.mock import patch, MagicMock
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QApplication
+    from app.core.ai_service import AIService
+    from app.core.organize_models import OrganizeOptions, OrganizeMode
+    from app.ui.components.organize_dialog import OrganizePreviewDialog
+
+    f_lnk = tmp_path / "Antigravity.lnk"
+    f_lnk.write_bytes(b"LNK")
+    f_doc = tmp_path / "集团打印机报价.docx"
+    f_doc.write_bytes(b"DOCX")
+    f_exe = tmp_path / "Setup.exe"
+    f_exe.write_bytes(b"MZ")
+
+    items = [
+        {"name": f_lnk.name, "path": str(f_lnk), "size": 100, "ext": ".lnk", "is_directory_collective": False},
+        {"name": f_doc.name, "path": str(f_doc), "size": 200, "ext": ".docx", "is_directory_collective": False},
+        {"name": f_exe.name, "path": str(f_exe), "size": 300, "ext": ".exe", "is_directory_collective": False},
+    ]
+
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+    mock_resp.json.return_value = {
+        "choices": [{
+            "message": {
+                "content": '{"groups":['
+                '{"group_id":"grp_0001","app_name":"Antigravity","suggested_category":"快捷方式","recommended_subpath":"","rationale":"桌面快捷方式","confidence":0.9,"action":"归档","risk_level":"低风险","require_confirmation":false},'
+                '{"group_id":"grp_0002","app_name":"集团打印机报价","suggested_category":"办公文档","recommended_subpath":"","rationale":"工作办公文档","confidence":0.9,"action":"归档","risk_level":"低风险","require_confirmation":false},'
+                '{"group_id":"grp_0003","app_name":"Setup","suggested_category":"系统工具","recommended_subpath":"安装包","rationale":"软件安装包","confidence":0.95,"action":"归档","risk_level":"低风险","require_confirmation":false}'
+                ']}'
+            }
+        }]
+    }
+    opts = OrganizeOptions(mode=OrganizeMode.COMPREHENSIVE, custom_prompt="把所有安装包分类整理，快捷方式和工作办公文档不动")
+    with patch("requests.post", return_value=mock_resp), patch.object(AIService.get_session(), "post", return_value=mock_resp):
+        groups = AIService.classify_files_with_ai(
+            base_url="https://mock.local/v1", api_key="sk-test", model="mock",
+            file_items=items, destination_root=str(tmp_path / "Dest"), options=opts,
+        )
+
+    by_name = {Path(g["original_root"]).name: g for g in groups}
+    assert by_name["Antigravity.lnk"]["action"] == "保留"
+    assert by_name["集团打印机报价.docx"]["action"] == "保留"
+    assert by_name["Setup.exe"]["action"] == "归档"
+
+    app = QApplication.instance() or QApplication(sys.argv)
+    dlg = OrganizePreviewDialog(classification_items=groups, destination_root=str(tmp_path / "Dest"))
+    for i in range(dlg.tree.topLevelItemCount()):
+        it = dlg.tree.topLevelItem(i)
+        nm = it.text(0)
+        if "Antigravity.lnk" in nm or "集团打印机报价.docx" in nm:
+            assert it.checkState(0) == Qt.Unchecked
+    dlg.close()

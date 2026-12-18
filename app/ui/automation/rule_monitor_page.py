@@ -195,11 +195,6 @@ class RuleMonitorPage(QWidget):
 
         top_bar.addStretch()
 
-        self.btn_routing = QPushButton("🌐 拓扑路由知识库")
-        self.btn_routing.setStyleSheet("background-color: #FFFFFF; color: #18181B; border: 1px solid #EAEAEF; font-weight: bold; padding: 8px 16px; border-radius: 4px;")
-        self.btn_routing.clicked.connect(self._open_routing_viewer)
-        top_bar.addWidget(self.btn_routing)
-
         self.btn_add_rule = QPushButton("➕ 添加监控规则")
         self.btn_add_rule.setStyleSheet("background-color: #F08328; color: white; font-weight: bold; padding: 8px 16px; border-radius: 4px;")
         self.btn_add_rule.clicked.connect(self._add_rule)

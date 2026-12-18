@@ -354,7 +354,7 @@ def test_organize_preview_dialog_correction_badge_and_user_override(clean_topolo
     assert top_item is not None
     col1_text = top_item.text(1)
     assert "[AI已纠偏]" in col1_text
-    assert top_item.text(8) == "已纠偏"
+    assert top_item.text(7) == "已纠偏"
     assert "中转容器名" in top_item.toolTip(1)
 
     # 模拟用户双击/F2 就地编辑第 3 列 (规划路径)
@@ -434,18 +434,10 @@ def test_ai_audit_routing_page_and_sidebar_integration(clean_topology_table):
     assert "财务年份" in saved_policy.custom_instruction_prompt
     page.close()
 
-    # 2. 验证 MainWindow 侧边栏联动
+    # 2. 验证 MainWindow 侧边栏联动（已移除 AI 审查与拓扑路由子菜单，精简为 4 项）
     win = MainWindow()
-    # 验证子菜单包含 5 个按钮，第 5 个为 AI 审查与拓扑路由
-    assert len(win.sub_nav_btns) == 5
-    btn_ai, sub_idx = win.sub_nav_btns[4]
-    assert sub_idx == 4
-    assert "AI审查" in btn_ai.text()
-
-    # 切换到自动化中心的第 4 子页面
-    win.switch_view(2, sub_index=4)
-    assert win.automation_view.sub_stack.currentIndex() == 4
-    assert isinstance(win.automation_view.sub_stack.currentWidget(), AiAuditRoutingPage)
+    assert len(win.sub_nav_btns) == 4
+    assert not hasattr(win, "btn_sub_ai_audit")
     win.close()
 
 

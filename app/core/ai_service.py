@@ -1753,7 +1753,7 @@ class AIService:
                 "   - 07_系统工具 (Everything检索、fatDuck优化、垃圾清理、系统运维)\n"
                 "   - _已解压程序与归档 (混在安装包中的已释放绿色运行目录、解压文件夹)\n"
                 "9. 【智能解混淆重命名】：若输入项含有 is_obfuscated_name: true 或 normalized_name，说明原文件名属于哈希/下载代号乱码名，已解析出真实软件名。请在 rationale 中明确体现已还原软件真名，并推荐其规范命名；\n"
-                "10. 【多版本冗余治理】：若批次中存在同一软件的多个版本（如夸克 7.3 与 7.4），建议保留最新版，将旧版标注为建议淘汰或归档。\n"
+                "11. 【严格执行用户自定义整理指令】：若【用户特定个性化规则】明确指定某类文件/目录“不动、保留、跳过、不整理”（或“只整理某类”），必须将不符合整理范围或要求不动的项的 action 设为 \"保留\"（绝不设为 \"归档\"）。\n"
                 f"{mode_prompt}\n"
                 f"{lang_prompt}\n"
                 f"{custom_prompt}"
@@ -1772,6 +1772,7 @@ class AIService:
                 '      "recommended_subpath": "具体多级子目录路径（若无特殊细分可留空）",\n'
                 '      "rationale": "归档与分类依据简述（限20字内）",\n'
                 '      "confidence": 0.95,\n'
+                '      "action": "归档|保留|清理",\n'
                 '      "risk_level": "低风险/中风险/高风险",\n'
                 '      "require_confirmation": false\n'
                 '    }\n'
@@ -1823,7 +1824,33 @@ class AIService:
                 if conf < options.min_confidence or risk in ["高风险", "需人工确认"]:
                     req_conf = True
                 g["require_confirmation"] = req_conf
-                g["action"] = "归档" if not req_conf else "需确认"
+                ai_act = str(r.get("action") or "").strip()
+                if ai_act in ("保留", "跳过", "不动", "忽略"):
+                    g["action"] = "保留"
+                elif ai_act in ("清理", "删除"):
+                    g["action"] = "清理"
+                else:
+                    g["action"] = "归档" if not req_conf else "需确认"
+
+                # 本地用户指令硬守卫：确保“不动/保留/跳过”指令 100% 生效
+                inst_txt = f"{options.custom_instructions or ''} {options.custom_prompt or ''}".strip()
+                if inst_txt:
+                    keep_verbs = ("不动", "不整理", "保留", "跳过", "忽略", "别动", "不要动")
+                    g_ext = str(g.get("ext") or "").lower()
+                    g_name = str(g.get("name") or "").lower()
+                    if not g_ext and "." in g_name:
+                        g_ext = "." + g_name.rsplit(".", 1)[-1]
+                    g_cat = f"{g.get('effective_category', '')} {g.get('suggested_category', '')} {g.get('rationale', '')}".lower()
+                    if any(v in inst_txt for v in keep_verbs):
+                        if ("快捷方式" in inst_txt or ".lnk" in inst_txt.lower()) and g_ext in (".lnk", ".url"):
+                            g["action"] = "保留"
+                            g["require_confirmation"] = False
+                        if ("办公" in inst_txt or "文档" in inst_txt) and (
+                            g_ext in (".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".pdf", ".wps", ".et", ".dps", ".txt", ".md", ".csv")
+                            or any(k in g_cat for k in ("办公", "文档", "合同", "财务", "账套", "报表", "发票"))
+                        ):
+                            g["action"] = "保留"
+                            g["require_confirmation"] = False
                 g["source"] = "AI"
 
                 # 结合 recommended_subpath 重新计算目标路径

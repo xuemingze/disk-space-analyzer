@@ -292,6 +292,8 @@ class ArchiveWorker(QThread):
         # --- [New] Domain Event Publishing ---
         from app.core.events import event_bus
         success_paths = [item["original_path"] for item in manifest["items"] if item.get("operation_status") == "success"]
+        summary["items"] = manifest["items"]
+        summary["success_paths"] = success_paths
         if success_paths:
             event_bus.publish_files_changed("archived", success_paths, self.task_id, {"archived_bytes": summary["archived_bytes"]})
             

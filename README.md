@@ -1,7 +1,7 @@
 # 🚀 Disk Space Panorama Analyzer & AI Smart Governance System
 
 [![Platform: Windows](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20(64--bit)-blueviolet.svg)](https://www.microsoft.com/windows)
-[![Release: v2.0.7](https://img.shields.io/badge/Release-v2.0.7-orange.svg)](https://github.com/xuemingze/disk-space-analyzer/releases/latest)
+[![Release: v2.0.8](https://img.shields.io/badge/Release-v2.0.8-orange.svg)](https://github.com/xuemingze/disk-space-analyzer/releases/latest)
 [![AI Engine: BFS AI Adjudication](https://img.shields.io/badge/AI%20Engine-BFS%20Level--by--Level-F08328.svg)](#️-ai-llm-api-configuration-essential-since-v205)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![GUI: PySide6 / Qt6](https://img.shields.io/badge/GUI-Warm%20Light%20Qt6-blue.svg)](https://pypi.org/project/PySide6/)
@@ -20,17 +20,17 @@
 
 ---
 
-## ✨ What's New in v2.0.7
+## ✨ What's New in v2.0.8
 
-- **🌐 19-Category Software Platform Catalog & Path Inference (`software_platform_catalog.json`)**: Integrates 1,640+ software names and 930+ derived path aliases (`path_aliases`) with boundary-safe normalization and program-signal verification—delivering 0-token fast classification while avoiding false positives on pure document folders.
-- **🤖 Bidirectional AI Knowledge Feedback & Real-Time App Manager Sync**:
-  - Restructured **App Manager** into an expandable sidebar sub-menu: **User Precipitated (用户沉淀)**, **System Self-Check (系统自查)**, and **Platform Crawler (软件下载平台抓取)** with both **Manual Crawl** and **Scheduled Auto-Update** (daily / 7-day / 30-day).
-  - Removed noisy scan-to-app-manager sinking; added **Batch AI Judge (`🤖 批量研判`)**, **Select All**, pagination, and real-time sync from AI Insight dialogs directly back into the table and platform knowledge base.
-- **⚡ C: Drive Deep-Scan Pruning & Zero-Freeze 100k+ Table**:
-  - AI adjudication caps cleanly at depth 4; depth 5+ automatically prunes unrelated folders/files and retains only software installers/archives (`.exe`/`.msi`/`.zip`/`.7z`/`.rar`) and Office documents.
-  - 0ms fast-sealing for C: drive cache/data containers (`DXCache`/`GLCache`/`Code Cache`/`uv`/`pip`/`npm`/`WindowsApps`/`Packages`/`Search`) plus Qsync/Synology/Syncthing sync metadata ignoring.
-  - Streamlined result columns (removed Panorama Category & Dedup Group, moved Modified Time forward) and eliminated `beginResetModel()` stalls on 100,000+ row selections.
-- **🛡️ Atomic Config Recovery & Auto-Saved LLM Verification**: `ConfigManager` now uses `RLock` + `fsync` + `os.replace` atomic writes with automatic `.bak` self-healing; Settings automatically persists verified LLM API credentials right after a successful connection test or model fetch.
+- **🔗 NTFS Junction Data Migration & App Data Split**:
+  - Added a standalone **Data Migration (`数据迁移`)** top-level sidebar workflow with **Data Migration** and **Migration Records (`迁移记录`)** sub-pages.
+  - Supports **Application Data Split** (separating volatile app caches/models like `HuggingFace` / `.cache` / `AppData` via transparent NTFS directory junctions without moving core executables), **Cross-Drive Junction Migration**, **One-Click Restore**, **Archive Migrated Record (Single & Batch)**, **Orphan Junction Scanner**, and **Ledger Export/Import**.
+- **🗄️ Archive Center & TTL Auto-Cleanup**:
+  - Elevated **Archive Center (`归档中心`)** to a dedicated top-level menu hosting archive snapshots and safe one-click rollback.
+  - Added configurable **Archive Retention TTL (auto-delete expired archives after N days, default 30 days)** and instant list refresh right after archive completion.
+- **🧭 Streamlined Navigation & Workspace UX**:
+  - Reordered sidebar menus to **Overview → Automation Center → Data Migration → Dedup & Merge → App Manager → Archive Center → Settings**, and removed redundant File Organizer / Topology Routing clutter.
+  - Reordered result table columns (**Governance Tag/Advice ➔ Size ➔ Governance Mode ➔ Modified Time ➔ Planned Archive Path**), stripped redundant rationale prefixes, enforced `Custom Prompt` instructions in both online & offline planning, added non-blocking background thread shutdown on window close, and enabled **Ctrl/Shift multi-folder selection** in Settings Ignore Folders.
 
 ---
 
@@ -40,8 +40,8 @@ No Python installation or external dependencies required:
 
 | Package Type | Highlights & Best For | Download |
 | :--- | :--- | :---: |
-| **`DiskSpaceAnalyzer-2.0.7-win64-portable.zip`** | **⭐ Recommended (Portable Zip)**. Extract anywhere and run `DiskSpaceAnalyzer.exe` with zero system clutter. | [⬇️ Download v2.0.7 Portable Zip](https://github.com/xuemingze/disk-space-analyzer/releases/latest/download/DiskSpaceAnalyzer-2.0.7-win64-portable.zip) |
-| **`DiskSpaceAnalyzer-2.0.7-win64.exe`** | **Single-File Executable**. Zero-extraction standalone Windows binary. | [⬇️ Download v2.0.7 Single EXE](https://github.com/xuemingze/disk-space-analyzer/releases/latest/download/DiskSpaceAnalyzer-2.0.7-win64.exe) |
+| **`DiskSpaceAnalyzer-2.0.8-win64-portable.zip`** | **⭐ Recommended (Portable Zip)**. Extract anywhere and run `DiskSpaceAnalyzer.exe` with zero system clutter. | [⬇️ Download v2.0.8 Portable Zip](https://github.com/xuemingze/disk-space-analyzer/releases/latest/download/DiskSpaceAnalyzer-2.0.8-win64-portable.zip) |
+| **`DiskSpaceAnalyzer-2.0.8-win64.exe`** | **Single-File Executable**. Zero-extraction standalone Windows binary. | [⬇️ Download v2.0.8 Single EXE](https://github.com/xuemingze/disk-space-analyzer/releases/latest/download/DiskSpaceAnalyzer-2.0.8-win64.exe) |
 
 * 🖥️ **OS Support**: Windows 10 / 11 (64-bit);
 * 🔑 **First-Run Setup**: Open **⚙️ Settings** on the left sidebar and enter an OpenAI-compatible AI API (DeepSeek, MiniMax, Qwen, OpenAI, or local Ollama) to unlock v2.0.5's full **BFS Level-by-Level AI Collective Adjudication**;
@@ -88,15 +88,15 @@ Select Drive/Folder ──► Click "Scan" (BFS AI Loop) ──► Review Result
 
 ---
 
-### 2. AI Smart File Organization
+### 2. NTFS Junction Data Migration & App Data Split
 
 ```text
-Sidebar "File Organizer" ──► Pick Source & Archive Root ──► BFS AI Scan & Plan ──► Preview/Edit ──► Execute
+Sidebar "Data Migration" ──► Scan C: App/Cache Data ──► Pick Target Drive ──► Migrate via Junction ──► Manage in "Migration Records"
 ```
 
-1. Open **File Organizer** from the sidebar and select cluttered folders (e.g., `Downloads` or `Desktop`);
-2. The unified **BFS AI scanner** seals intact apps/projects while planning clean 2~3 level directory hierarchies for loose files;
-3. Review every proposed path in the preview dialog (`Double-Click` or **`F2`** to edit in-place) before confirming execution.
+1. Open **Data Migration** from the sidebar to detect oversized C: drive user caches, model weights, and app data directories (or migrate selected folders from **Organize Preview** directly);
+2. Move data physically to D:/E: while leaving a transparent **NTFS Directory Junction** at the original C: path—programs continue reading/writing seamlessly with zero C: space usage;
+3. Open **Migration Records** anytime to **Restore**, **Archive (Single/Batch)**, scan for **Orphan Junctions**, or export/import the migration ledger.
 
 ---
 
@@ -131,8 +131,7 @@ All Automation Center submodules now share the unified **BFS Level-by-Level AI C
 1. **⚡ Quick Organize**: One-click cards for **Desktop**, **Downloads**, **Documents**, and **Pictures**, running asynchronously in the background with a live **execution progress bar & cancel button** at the bottom before opening the preview confirmation dialog;
 2. **⏰ Scheduled Tasks**: Periodic directory inspections generating AI-backed proposals or safe archival;
 3. **🛡️ Directory Watcher**: Monitors folders for newly settled files (reusing semantic cache at 0ms for steady-state polling) and proposes cleanups once I/O locks clear;
-4. **🔒 In-Use Guard**: Skips files locked by active processes or Office/WPS temporary lock files;
-5. **🌐 AI Audit & Topology Routing**: Inspect and manage the 3-tier routing knowledge base (`User Confirmed P1 ➔ AI Learned P2 ➔ System Built-in P3`).
+4. **🔒 In-Use Guard**: Skips files locked by active processes or Office/WPS temporary lock files.
 
 ---
 

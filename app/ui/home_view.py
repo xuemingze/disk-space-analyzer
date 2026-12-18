@@ -482,6 +482,7 @@ class HomeView(QWidget):
         # 0.6 「上次扫描的大头」列表卡片
         self.top_items_card = TopReclaimableListCard()
         self.top_items_card.open_review_requested.connect(self.show_review_mode)
+        self.top_items_card.migrate_item_requested.connect(lambda p: self.execute_junction_migrate_paths([p]))
         self.top_items_card.archive_item_requested.connect(lambda p: self.execute_archive_paths_async([p]))
         self.top_items_card.delete_item_requested.connect(lambda p: self.execute_cleanup_paths([p]))
         overview_layout.addWidget(self.top_items_card)
@@ -549,11 +550,15 @@ class HomeView(QWidget):
 
         self.global_detail_table = self._create_asset_table("全局扫描资产明细")
         self.duplicate_table = self._create_asset_table("重复资产明细")
-        self.releasable_table = self._create_asset_table("可释放资产明细")
-        self.top100_table = self._create_asset_table("Top 100 超大资产")
 
+        # 三档分层「清理审查」工作台（替代原 Top100 与可释放明细，放在前排）
+        self.cleanup_review_widget = CleanupReviewWidget(self)
+        self.cleanup_review_widget.selection_changed_signal.connect(self._on_cleanup_review_selection_changed)
+        self.cleanup_review_widget.whitelist_added_signal.connect(self._on_whitelist_path_added)
+        self.tabs.addTab(self.cleanup_review_widget, "🧹 清理审查")
+
+        # 独立保留 RollbackWidget 实例，供左侧一级菜单「归档中心」挂载
         self.rollback_tab = RollbackWidget()
-        self.tabs.addTab(self.rollback_tab, "快照与安全回滚")
 
         # AI 深度分析报告
         self.report_widget = QWidget()
@@ -618,12 +623,6 @@ class HomeView(QWidget):
         report_layout.addWidget(report_splitter)
         self.tabs.addTab(report_widget, "AI 深度分析报告")
 
-        # 三档分层「清理审查」工作台（首要清理 / 需你决定 / 不推荐清理，含完整删除解释与白名单）
-        self.cleanup_review_widget = CleanupReviewWidget(self)
-        self.cleanup_review_widget.selection_changed_signal.connect(self._on_cleanup_review_selection_changed)
-        self.cleanup_review_widget.whitelist_added_signal.connect(self._on_whitelist_path_added)
-        self.tabs.addTab(self.cleanup_review_widget, "🧹 清理审查")
-
         self.tab_fullscreen_btn = QPushButton("⛶ 放大当前标签页")
         self.tab_fullscreen_btn.setStyleSheet(
             "QPushButton { background-color: transparent; border: none; font-weight: 600; "
@@ -681,6 +680,16 @@ class HomeView(QWidget):
         )
         self.btn_ai_auto.clicked.connect(self.trigger_ai_auto_process)
         bottom_layout.addWidget(self.btn_ai_auto)
+
+        self.btn_migrate = QPushButton("🚚 迁移所选")
+        self.btn_migrate.setStyleSheet(
+            "QPushButton { background-color: #EFF6FF; color: #2563EB; border: 1px solid #BFDBFE; "
+            "border-radius: 8px; padding: 6px 12px; font-weight: 600; }"
+            "QPushButton:hover { background-color: #DBEAFE; }"
+        )
+        self.btn_migrate.setToolTip("将所选目录通过 NTFS 目录联接无损迁移至目标盘（原路径保留联接）")
+        self.btn_migrate.clicked.connect(self.execute_junction_migrate_selected)
+        bottom_layout.addWidget(self.btn_migrate)
 
         self.btn_archive = QPushButton("一键归档")
         self.btn_archive.setProperty("class", "SuccessButton")
@@ -884,7 +893,7 @@ class HomeView(QWidget):
             existing.append(norm_p)
             app_config.set("ignore_folders", existing, level="global")
         self.duplicate_table.remove_paths([norm_p])
-        self.releasable_table.remove_paths([norm_p])
+        self.global_detail_table.remove_paths([norm_p])
         self.phase_label.setText(f"🛡️ 已加入白名单（不再提示清理）: {os.path.basename(norm_p)}")
             
     def is_tab_fullscreen(self) -> bool:
@@ -1008,7 +1017,7 @@ class HomeView(QWidget):
         return tbl
 
     def _all_asset_tables(self) -> Tuple[FileDataGridWidget, ...]:
-        return (self.global_detail_table, self.duplicate_table, self.releasable_table, self.top100_table)
+        return (self.global_detail_table, self.duplicate_table)
 
     def _remove_paths_from_all_views(self, paths: List[str], sync_scan_result: bool = False):
         if not paths:
@@ -1029,7 +1038,7 @@ class HomeView(QWidget):
 
     def _apply_plan_to_all_tables(self, exec_plan: List[Dict[str, Any]]) -> Tuple[int, int]:
         hits = [tbl.apply_ai_execution_plan(exec_plan) for tbl in self._all_asset_tables()]
-        return hits[0], hits[2]
+        return hits[0] if hits else 0, hits[1] if len(hits) > 1 else 0
 
     @staticmethod
     def _format_asset_count_str(data: Dict[str, Any]) -> Tuple[int, int, int, int, str]:
@@ -1046,13 +1055,14 @@ class HomeView(QWidget):
     def _open_organize_preview(self, classified_results: List[Dict[str, Any]], dest_root: str):
         dlg = OrganizePreviewDialog(classification_items=classified_results, destination_root=dest_root, parent=self)
         if dlg.exec():
-            processed_paths = [it["original_path"] for it in getattr(dlg, "last_summary", {}).get("items", []) if "original_path" in it]
-            self._remove_paths_from_all_views(processed_paths)
+            processed_paths = getattr(dlg, "last_summary", {}).get("success_paths") or [
+                it["original_path"] for it in getattr(dlg, "last_summary", {}).get("items", []) if "original_path" in it
+            ]
+            self._remove_paths_from_all_views(processed_paths, sync_scan_result=True)
 
     def get_active_table(self) -> FileDataGridWidget:
         return {
             1: self.global_detail_table, 2: self.duplicate_table,
-            3: self.releasable_table, 4: self.top100_table,
         }.get(self.tabs.currentIndex(), self.global_detail_table)
 
     def _sync_asset_fields_across_views(self, item: Dict[str, Any], forced_path: Optional[str] = None):
@@ -1250,10 +1260,6 @@ class HomeView(QWidget):
         all_files = p1_result.get("all_scanned_files", [])
         self.global_detail_table.populate_data(all_files, p1_result["total_bytes"])
         self.tabs.setTabText(1, f"📑 全局扫描资产明细 [{len(all_files)}]")
-
-        top_files = p1_result.get("top_100_files", [])
-        self.top100_table.populate_data(top_files, p1_result["total_bytes"])
-        self.tabs.setTabText(4, f"🏆 全局 Top 100 超大资产 (>300MB) [{len(top_files)}]")
         self.tabs.setCurrentIndex(0)
 
         # 阶段一完成即刻赋值当前扫描结果，解除收拢转集合的阻塞，并刷新概览
@@ -1316,9 +1322,7 @@ class HomeView(QWidget):
         releasable_files = [f for f in all_redundant if not f.get("is_duplicate")]
         
         self.duplicate_table.populate_data(duplicate_files, result["total_bytes"])
-        self.releasable_table.populate_data(releasable_files, result["total_bytes"])
         self.tabs.setTabText(2, f"🔄 重复资产明细 (哈希确认) [{len(duplicate_files)}]")
-        self.tabs.setTabText(3, f"🗑️ 可释放资产明细 (规则识别) [{len(releasable_files)}]")
 
         all_files = result.get("all_scanned_files", [])
         if all_files and len(all_files) != self.global_detail_table.source_model.rowCount():
@@ -1332,7 +1336,7 @@ class HomeView(QWidget):
         if duplicate_files:
             self.tabs.setCurrentIndex(2)
         elif releasable_files:
-            self.tabs.setCurrentIndex(3)
+            self.tabs.setCurrentIndex(self.tabs.indexOf(self.cleanup_review_widget))
         elif all_files:
             self.tabs.setCurrentIndex(1)
 
@@ -1441,11 +1445,9 @@ class HomeView(QWidget):
         tot_bytes = self.current_scan_result.get("total_bytes", 0)
         self.global_detail_table.populate_data(updated_all_files, tot_bytes)
         self.duplicate_table.populate_data(dup_files, tot_bytes)
-        self.releasable_table.populate_data(rel_files, tot_bytes)
 
         self.tabs.setTabText(1, f"📑 全局扫描资产明细 [{len(updated_all_files)}]")
         self.tabs.setTabText(2, f"🔄 重复资产明细 (哈希确认) [{len(dup_files)}]")
-        self.tabs.setTabText(3, f"🗑️ 可释放资产明细 (规则识别) [{len(rel_files)}]")
 
         # 联动刷新顶部指标卡片
         c_cnt = sum(1 for it in updated_all_files if it.get("is_directory_collective"))
@@ -1797,6 +1799,53 @@ class HomeView(QWidget):
             self.tab_states[1] = True
             self.on_tab_changed(1)
 
+    def execute_junction_migrate_selected(self):
+        """底部「迁移所选」按钮入口：将勾选的文件夹通过 NTFS 目录联接无损迁移"""
+        checked_paths = self._get_selected_action_paths()
+        if not checked_paths:
+            QMessageBox.warning(self, "提示", "您尚未勾选任何需要迁移的文件夹！")
+            return
+        self.execute_junction_migrate_paths(checked_paths)
+
+    def execute_junction_migrate_paths(self, target_paths: List[str]):
+        """通过 NTFS Junction (mklink /J) 无损迁移指定目录列表"""
+        dirs = [os.path.normpath(p) for p in target_paths if p and os.path.isdir(p)]
+        if not dirs:
+            QMessageBox.information(self, "提示", "NTFS 目录联接无损迁移仅支持文件夹（单个文件请使用「归档」）。")
+            return
+        dest_root = str(app_config.get("migration.default_data_dir", default=str(app_config.get("migration_dir", default="D:\\软件与文件迁移")))).strip()
+        if not dest_root:
+            dest_root = QFileDialog.getExistingDirectory(self, "选择迁移目标根目录")
+        if not dest_root:
+            return
+        if QMessageBox.question(
+            self, "确认无损迁移",
+            f"即将把 {len(dirs)} 个目录无损迁移至:\n{dest_root}\n并在原路径保留透明 NTFS 目录联接，是否立即执行？",
+            QMessageBox.Yes | QMessageBox.No,
+        ) != QMessageBox.Yes:
+            return
+        from app.core.junction_migrator import JunctionMigrator
+        check_locks = bool(app_config.get("migration.check_locks", default=True))
+        use_recycle = bool(app_config.get("migration.use_recycle_bin", default=True))
+        ok_paths, errs = [], []
+        for d in dirs:
+            res = JunctionMigrator.migrate_directory(
+                source_path=d, dest_root=dest_root,
+                item_name=os.path.basename(d), item_type="文件夹",
+                check_locks=check_locks, use_recycle_bin=use_recycle,
+            )
+            if res.get("ok"):
+                ok_paths.append(d)
+            else:
+                errs.append(f"{os.path.basename(d)}: {res.get('error')}")
+        if ok_paths:
+            self._remove_paths_from_all_views(ok_paths)
+            self._sync_overview_from_scan_result(self.current_scan_result) if self.current_scan_result else None
+        if errs:
+            QMessageBox.warning(self, "迁移结果", f"成功 {len(ok_paths)} 项，失败 {len(errs)} 项：\n" + "\n".join(errs[:5]))
+        else:
+            QMessageBox.information(self, "迁移完成", f"✅ 成功无损迁移 {len(ok_paths)} 个目录并保留原位联接！")
+
     def execute_archive_selected_async(self):
         """一键快速归档当前勾选资产 (完全在后台 Worker 中执行，杜绝主线程卡死)"""
         checked_paths = self._get_selected_action_paths()
@@ -1901,8 +1950,17 @@ class HomeView(QWidget):
             )
             self.archive_task_id = None
         
-        migrated = [item["original_path"] for item in summary.get("items", []) if "original_path" in item]
+        migrated = summary.get("success_paths") or [
+            item["original_path"] for item in summary.get("items", []) if "original_path" in item
+        ]
         self._remove_paths_from_all_views(migrated, sync_scan_result=True)
+        if hasattr(self, "tabs"):
+            self.tabs.setTabText(1, f"📑 全局扫描资产明细 [{self.global_detail_table.source_model.rowCount()}]")
+            self.tabs.setTabText(2, f"🔄 重复资产明细 (哈希确认) [{self.duplicate_table.source_model.rowCount()}]")
+            cr_idx = self.tabs.indexOf(self.cleanup_review_widget)
+            if cr_idx >= 0:
+                cr_cnt = len(self.cleanup_review_widget._tier_items["primary"]) + len(self.cleanup_review_widget._tier_items["decision"])
+                self.tabs.setTabText(cr_idx, f"🧹 清理审查 [{cr_cnt}]")
 
         msg = (
             f"后台归档执行完成！\n"
@@ -2053,13 +2111,9 @@ class HomeView(QWidget):
             
             if dup_to_add:
                 self.duplicate_table.add_data(dup_to_add)
-            if rel_to_add:
-                self.releasable_table.add_data(rel_to_add)
             if restored_top100:
-                # 重新排序并恢复
                 top100_files.sort(key=lambda x: x.get("size", 0), reverse=True)
                 self.current_scan_result["top_100_files"] = top100_files[:100]
-                self.top100_table.populate_data(self.current_scan_result["top_100_files"], self.current_scan_result["total_bytes"])
                 
             action_name = "回滚并恢复显示"
         else:
@@ -2095,8 +2149,6 @@ class HomeView(QWidget):
             self.current_scan_result["duplicate_wasted_bytes"] = max(0, self.current_scan_result.get("duplicate_wasted_bytes", 0) - changed_dup_bytes)
             
             self.duplicate_table.remove_paths(processed_paths)
-            self.releasable_table.remove_paths(processed_paths)
-            self.top100_table.remove_paths(processed_paths)
             
             action_name = {"archived": "归档", "deleted": "清理", "migrated": "迁移"}.get(event_type, event_type)
             

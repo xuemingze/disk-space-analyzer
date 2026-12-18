@@ -19,7 +19,7 @@ class FileTableModel(QAbstractTableModel):
         super().__init__(parent)
         self._data = data_list
         self._is_selectable = is_selectable
-        self._headers = ["勾选", "资产项 / 实体名称", "建议归档规划路径", "占用大小", "修改时间", "治理形态与阶段", "治理标记 / 建议", "完整绝对路径"]
+        self._headers = ["勾选", "资产项 / 实体名称", "治理标记 / 建议", "占用大小", "治理形态与阶段", "修改时间", "建议归档规划路径", "完整绝对路径"]
         self.checked_paths: Set[str] = set()
         self.checked_bytes: int = 0
         self._on_path_edited_handler = None
@@ -94,23 +94,23 @@ class FileTableModel(QAbstractTableModel):
             if col == 1:
                 return self._format_display_name(item)
             if col == 2:
+                tag = item.get("tag", "")
+                if not tag or tag == "-":
+                    return "原子保全 (防撕裂整体)" if item.get("is_directory_collective") else "标准资产 (保留)"
+                return tag
+            if col == 3:
+                return format_size(item.get("size", 0))
+            if col == 4:
+                return item.get("phase_status", "阶段一已归类 (原子保全)" if item.get("is_directory_collective") else "阶段一已归类 (独立单项)")
+            if col == 5:
+                mtime = item.get("mtime", 0)
+                return datetime.fromtimestamp(mtime).strftime("%Y-%m-%d %H:%M") if mtime > 0 else "-"
+            if col == 6:
                 sub = item.get("target_subpath") or item.get("suggested_archive_path") or item.get("planning_path") or item.get("recommended_subpath") or ""
                 if not sub:
                     cat, name = item.get("category", ""), item.get("name", "")
                     sub = f"{cat}/{name}" if cat and name else (name or "-")
                 return sub
-            if col == 3:
-                return format_size(item.get("size", 0))
-            if col == 4:
-                mtime = item.get("mtime", 0)
-                return datetime.fromtimestamp(mtime).strftime("%Y-%m-%d %H:%M") if mtime > 0 else "-"
-            if col == 5:
-                return item.get("phase_status", "阶段一已归类 (原子保全)" if item.get("is_directory_collective") else "阶段一已归类 (独立单项)")
-            if col == 6:
-                tag = item.get("tag", "")
-                if not tag or tag == "-":
-                    return "原子保全 (防撕裂整体)" if item.get("is_directory_collective") else "标准资产 (保留)"
-                return tag
             if col == 7:
                 return item.get("path", "")
 
@@ -127,11 +127,6 @@ class FileTableModel(QAbstractTableModel):
             if col == 1 and item.get("is_directory_collective"):
                 return self._brush("#7C3AED")
             if col == 2:
-                return self._brush("#D96B16")
-            if col == 5:
-                st = item.get("phase_status", "")
-                return self._brush("#15803D" if "哈希已确认" in st else ("#0284C7" if any(k in st for k in ("AI", "原子保全", "规则")) else "#71717A"))
-            if col == 6:
                 tag = item.get("tag", "")
                 for kws, color in (
                     (("重复副本",), "#D97706"),
@@ -142,6 +137,11 @@ class FileTableModel(QAbstractTableModel):
                 ):
                     if any(k in tag for k in kws):
                         return self._brush(color)
+            if col == 4:
+                st = item.get("phase_status", "")
+                return self._brush("#15803D" if "哈希已确认" in st else ("#0284C7" if any(k in st for k in ("AI", "原子保全", "规则")) else "#71717A"))
+            if col == 6:
+                return self._brush("#D96B16")
         elif role == Qt.ToolTipRole:
             if col == 0:
                 return "勾选以进行批量操作"
@@ -157,19 +157,22 @@ class FileTableModel(QAbstractTableModel):
                     p = f"{p}\n[原子实体集体] 文件数: {item.get('file_count', 1):,} | 类型: {c_info.get('type', 'collective')} | 推荐泛归类: {item.get('category', '')}"
                 return "\n".join([p] + meta_lines) if meta_lines else p
             if col == 2:
-                sub = item.get("target_subpath") or item.get("suggested_archive_path") or ""
-                return f"建议归档规划路径: {sub}\n[双击或快捷键 F2 激活就地编辑，回车提交 AI 审核自沉淀]"
+                reason = str(item.get("reason", "") or "").strip()
+                for pref in ("识别依据:", "识别依据：", "依据理由:", "依据理由："):
+                    if pref in reason:
+                        reason = reason.split(pref, 1)[-1].strip()
+                return reason or f"治理标记: {item.get('tag', '')}"
             if col == 3:
                 sz = item.get("size", 0)
                 return f"占用空间: {format_size(sz)} ({sz:,} 字节)"
             if col == 4:
+                return f"治理形态与阶段: {item.get('phase_status', '')}"
+            if col == 5:
                 mtime = item.get("mtime", 0)
                 return f"修改时间: {datetime.fromtimestamp(mtime).strftime('%Y-%m-%d %H:%M:%S')}" if mtime > 0 else "-"
-            if col == 5:
-                return f"治理形态与阶段: {item.get('phase_status', '')}"
             if col == 6:
-                tag, reason = item.get("tag", ""), item.get("reason", "")
-                return f"治理标记: {tag}\n依据理由: {reason}" if reason else f"治理标记: {tag}"
+                sub = item.get("target_subpath") or item.get("suggested_archive_path") or ""
+                return f"建议归档规划路径: {sub}\n[双击或快捷键 F2 激活就地编辑，回车提交 AI 审核自沉淀]"
         elif role == Qt.SizeHintRole:
             return self._ROW_SIZE_HINT
 
@@ -185,7 +188,7 @@ class FileTableModel(QAbstractTableModel):
         col = index.column()
         if col == 0 and self._is_selectable:
             return default_flags | Qt.ItemIsUserCheckable | Qt.ItemIsEnabled
-        if col == 2:
+        if col == 6:
             return default_flags | Qt.ItemIsEditable | Qt.ItemIsEnabled | Qt.ItemIsSelectable
         return default_flags
 
@@ -209,7 +212,7 @@ class FileTableModel(QAbstractTableModel):
                     self.checked_bytes -= size
             self.dataChanged.emit(index, index, [Qt.CheckStateRole])
             return True
-        elif role == Qt.EditRole and col == 2:
+        elif role == Qt.EditRole and col == 6:
             new_val = str(value).strip()
             if not new_val:
                 return False
@@ -258,15 +261,15 @@ class FileTableModel(QAbstractTableModel):
         elif column == 1:
             key_fn = lambda it: (it.get("name") or "").lower()
         elif column == 2:
-            key_fn = lambda it: it.get("target_subpath") or it.get("suggested_archive_path") or ""
+            key_fn = lambda it: it.get("tag") or ""
         elif column == 3:
             key_fn = lambda it: int(it.get("size", 0))
         elif column == 4:
-            key_fn = lambda it: float(it.get("mtime", 0.0) or 0.0)
-        elif column == 5:
             key_fn = lambda it: it.get("phase_status") or ""
+        elif column == 5:
+            key_fn = lambda it: float(it.get("mtime", 0.0) or 0.0)
         elif column == 6:
-            key_fn = lambda it: it.get("tag") or ""
+            key_fn = lambda it: it.get("target_subpath") or it.get("suggested_archive_path") or ""
         elif column == 7:
             key_fn = lambda it: (it.get("path") or "").lower()
         else:
@@ -502,7 +505,7 @@ class FileSortFilterProxyModel(QSortFilterProxyModel):
         
         if col == 3:
             return left_item.get("size", 0) < right_item.get("size", 0)
-        elif col == 4:
+        elif col == 5:
             return left_item.get("mtime", 0) < right_item.get("mtime", 0)
             
         left_str = model.data(left, Qt.DisplayRole) or ""
@@ -634,18 +637,18 @@ class FileDataGridWidget(QWidget):
         self.table_view.setColumnWidth(0, 50)
         default_widths = {
             1: 360,  # 资产项 / 实体名称
-            2: 240,  # 建议归档规划路径
+            2: 190,  # 治理标记 / 建议
             3: 112,  # 占用大小
-            4: 145,  # 修改时间
-            5: 170,  # 治理形态与阶段
-            6: 200,  # 治理标记 / 建议
+            4: 170,  # 治理形态与阶段
+            5: 145,  # 修改时间
+            6: 240,  # 建议归档规划路径
             7: 360,  # 完整绝对路径
         }
         for col_idx, w in default_widths.items():
             header.setSectionResizeMode(col_idx, QHeaderView.Interactive)
             self.table_view.setColumnWidth(col_idx, w)
         # 规划路径列就地编辑专用委托 (原路径基础上修改，绝不先清空)
-        self.table_view.setItemDelegateForColumn(2, PlanningPathItemDelegate(self.table_view))
+        self.table_view.setItemDelegateForColumn(6, PlanningPathItemDelegate(self.table_view))
         
         layout.addWidget(self.table_view)
 
@@ -661,11 +664,11 @@ class FileDataGridWidget(QWidget):
         col_configs = {
             0: (50, 60, QHeaderView.Fixed),           # 勾选
             1: (340, 620, QHeaderView.Interactive),   # 资产项 / 实体名称
-            2: (240, 440, QHeaderView.Interactive),   # 建议归档规划路径
+            2: (180, 320, QHeaderView.Interactive),   # 治理标记 / 建议
             3: (106, 145, QHeaderView.Interactive),   # 占用大小
-            4: (140, 175, QHeaderView.Interactive),   # 修改时间
-            5: (155, 230, QHeaderView.Interactive),   # 治理形态与阶段
-            6: (180, 320, QHeaderView.Interactive),   # 治理标记 / 建议
+            4: (155, 230, QHeaderView.Interactive),   # 治理形态与阶段
+            5: (140, 175, QHeaderView.Interactive),   # 修改时间
+            6: (240, 440, QHeaderView.Interactive),   # 建议归档规划路径
             7: (300, 680, QHeaderView.Interactive),   # 完整绝对路径
         }
 
@@ -775,7 +778,7 @@ class FileDataGridWidget(QWidget):
                 cur = self.table_view.currentIndex()
                 row = cur.row() if cur.isValid() else 0
                 if self.proxy_model.rowCount() > 0:
-                    target_idx = self.proxy_model.index(row, 2)
+                    target_idx = self.proxy_model.index(row, 6)
                     self.table_view.setCurrentIndex(target_idx)
                     self.table_view.edit(target_idx)
                 return True

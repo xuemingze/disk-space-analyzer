@@ -1,7 +1,7 @@
 # 🚀 空间全景深度分析与 AI 智能文件治理系统 (Disk Space Panorama Analyzer)
 
 [![Platform: Windows](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20(64--bit)-blueviolet.svg)](https://www.microsoft.com/windows)
-[![Release: v2.0.7](https://img.shields.io/badge/Release-v2.0.7-orange.svg)](https://github.com/xuemingze/disk-space-analyzer/releases/latest)
+[![Release: v2.0.8](https://img.shields.io/badge/Release-v2.0.8-orange.svg)](https://github.com/xuemingze/disk-space-analyzer/releases/latest)
 [![AI Engine: BFS AI Adjudication](https://img.shields.io/badge/AI%20Engine-BFS%20Level--by--Level-F08328.svg)](#️-ai-大模型-api-配置指南v205-核心刚需)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![GUI: PySide6 / Qt6](https://img.shields.io/badge/GUI-Warm%20Light%20Qt6-blue.svg)](https://pypi.org/project/PySide6/)
@@ -20,17 +20,17 @@
 
 ---
 
-## ✨ v2.0.7 核心亮点一览
+## ✨ v2.0.8 核心亮点一览
 
-- **🌐 19 类软件下载平台目录与路径别名反推 (`software_platform_catalog.json`)**：融合 1,640+ 软件名与 930+ 反推路径别名，支持版本号/架构剥离、短词边界防误判及程序结构特征校验，兼顾 0-Token 秒级识别与纯文档目录防误封。
-- **🤖 应用管理三子菜单 & AI 双向协同知识反哺**：
-  - 左侧「应用管理」升级为可展开子菜单：**用户沉淀**、**系统自查**、**软件下载平台抓取**（支持**手动立即抓取更新**与**每天 / 每 7 天 / 每 30 天定时自动更新**）。
-  - 彻底停用扫描向应用管理下沉脏数据；新增 **「🤖 批量研判」**、跨分页 **「选择全部」**、表格分页防卡顿，且单/批量 AI 研判结果实时同步至列表并反哺平台词库。
-- **⚡ C 盘深度扫描强剪枝与十万级列表零卡顿**：
-  - AI 裁决严格封顶第 4 层；**第 5 层起不再扫描除了常用软件（`.exe`/`.msi`/`.zip`/`.7z`/`.rar`）及 Office 办公文件外的不相关目录和文件**。
-  - C 盘高频巨型缓存/数据容器（`DXCache`/`GLCache`/`Code Cache`/`uv`/`pip`/`npm`/`WindowsApps`/`Packages`/`Search`）0ms 强封包，并自动忽略威联通 `Qsync`/群晖/Syncthing 等多目录同步元数据。
-  - 精简审查列表列展示（取消「高阶全景分类」与「查重分组」，「修改时间」前移），修复十万级行选择/全选死机。
-- **🛡️ 配置文件原子写入自愈 & 模型连通测试自动保存**：`ConfigManager` 升级为 `RLock` + `fsync` + `os.replace` 原子写入与 `.bak` 异常自愈恢复；设置页拉取模型或连通测试通过后自动保存模型配置。
+- **🔗 无感数据迁移与 NTFS 联接台账（应用数据分离）**：
+  - 左侧独立一级菜单 **「数据迁移」**（含 **数据迁移** / **迁移记录** 双子页），支持将 C 盘体积庞大的应用缓存、模型权重、文档与数据目录无感迁移至其他盘符，并在原路径建立透明 **NTFS 目录联接 (Junction)**，软件照常读写、C 盘空间瞬时释放。
+  - **迁移记录与联接台账** 支持单条/批量 **恢复原位**、**直接转入归档中心**、**幽灵联接扫描清理**、以及台账 JSON 导出/导入；同时在整理预览窗口新增 **「⚡ 迁移选中项」** 入口。
+- **🗄️ 归档中心与 TTL 自动清理生命周期**：
+  - 独立一级菜单 **「归档中心」** 承载归档快照与安全回滚，归档后列表实时刷新。
+  - 支持在设置页配置 **归档自动清理保留天数（默认 30 天）**，过期归档自动清理，真正实现“安全缓冲回收站 + 自动生命周期治理”。
+- **🧭 极简菜单重构与高效交互打磨**：
+  - 左侧一级菜单顺序优化为：**概览 → 自动化中心 → 数据迁移 → 查重与融合 → 应用管理 → 归档中心 → 设置**，清理冗余文件整理与拓扑路由按钮。
+  - 明细表列序重排为 **「治理标记/建议 ➔ 占用大小 ➔ 治理形态 ➔ 修改时间 ➔ 建议归档规划路径」**；识别依据列只展示核心依据内容；自定义整理指令在离线/在线规划中严格生效；关闭窗口采用非阻塞后台线程退出，彻底告别卡死；设置页「忽略文件夹」浏览添加支持 **Ctrl/Shift 多选**。
 
 ---
 
@@ -40,8 +40,8 @@
 
 | 分发包类型 | 适用人群与特点 | 快速下载 |
 | :--- | :--- | :---: |
-| **`DiskSpaceAnalyzer-2.0.7-win64-portable.zip`** | **⭐ 官方推荐（绿色便携版）**。解压到任意目录，双击 `DiskSpaceAnalyzer.exe` 即可运行，无注册表与后台垃圾残留。 | [⬇️ 立即下载 v2.0.7 便携包](https://github.com/xuemingze/disk-space-analyzer/releases/latest/download/DiskSpaceAnalyzer-2.0.7-win64-portable.zip) |
-| **`DiskSpaceAnalyzer-2.0.7-win64.exe`** | **单文件独立版**。无需解压，单文件直接运行。 | [⬇️ 立即下载 v2.0.7 单文件版](https://github.com/xuemingze/disk-space-analyzer/releases/latest/download/DiskSpaceAnalyzer-2.0.7-win64.exe) |
+| **`DiskSpaceAnalyzer-2.0.8-win64-portable.zip`** | **⭐ 官方推荐（绿色便携版）**。解压到任意目录，双击 `DiskSpaceAnalyzer.exe` 即可运行，无注册表与后台垃圾残留。 | [⬇️ 立即下载 v2.0.8 便携包](https://github.com/xuemingze/disk-space-analyzer/releases/latest/download/DiskSpaceAnalyzer-2.0.8-win64-portable.zip) |
+| **`DiskSpaceAnalyzer-2.0.8-win64.exe`** | **单文件独立版**。无需解压，单文件直接运行。 | [⬇️ 立即下载 v2.0.8 单文件版](https://github.com/xuemingze/disk-space-analyzer/releases/latest/download/DiskSpaceAnalyzer-2.0.8-win64.exe) |
 
 * 🖥️ **支持系统**：Windows 10 / 11 64 位操作系统；
 * 🔑 **首次启动必做**：打开左侧 **「⚙️ 设置」** 填入 OpenAI 兼容的 AI API（DeepSeek / MiniMax / 通义千问 / OpenAI / 本地 Ollama 等），即可激活 v2.0.5 完整的 **BFS 逐层 AI 协同合集裁决** 能力；
@@ -87,15 +87,15 @@
 
 ---
 
-### 场景二：AI 智能文件整理（散乱文件夹秒变整洁目录树）
+### 场景二：无感数据迁移与 NTFS 联接台账（应用数据分离）
 
 ```text
-左侧「文件整理」 ──► 选定源目录与归档目标 ──► BFS 逐层 AI 扫描规划 ──► 预览/就地微调 ──► 执行归档
+左侧「数据迁移」 ──► 扫描 C 盘应用数据/缓存 ──► 选定目标盘符 ──► NTFS 联接迁移 ──► 「迁移记录」恢复或转归档
 ```
 
-1. 在左侧菜单点击 **「文件整理」**，选择待整理目录（如 `Downloads`、`Desktop`）与目标归档目录；
-2. 点击启动后自动调用统一的 **BFS 逐层 AI 协同扫描** 识别合集并规划 2~3 级清晰目录树；
-3. 在预览对话框核对归宿路径，支持双击或按 **`F2`** 就地修改规划路径并沉淀为规则，确认后安全落盘。
+1. 在左侧菜单点击 **「数据迁移」**，自动识别 C 盘高占用的应用数据、模型缓存目录（也支持在整理预览弹窗中点击 **「⚡ 迁移选中项」**）；
+2. 执行迁移后，物理文件将安全转移至目标盘符，原位置自动建立透明 **NTFS 目录联接 (Junction)**，软件与系统无感照常运行；
+3. 在 **「迁移记录」** 子菜单中支持单条/批量 **恢复原位**、**转入归档中心**、**幽灵联接排查** 及台账备份导出。
 
 ---
 
@@ -130,8 +130,7 @@
 1. **⚡ 快速整理**：预置 **桌面清理 / 下载目录整理 / 我的文档整理 / 图片与素材库** 4 张快捷卡片，点击即在后台异步运行扫描分析，**页面底部内置实时执行进度条与取消按钮**，完成后弹出预览审核窗口人工确认；
 2. **⏰ 计划任务**：支持定时巡检目标目录并按 AI 路由规则产出提案或安全归档；
 3. **🛡️ 规则监控**：实时监测目录新增文件，待文件写入稳定且无占用锁后自动触发整理提案（借助语义缓存实现低开销轮询）；
-4. **🔒 在用保护 (In-Use Guard)**：自动检测文件排他句柄及 Office/WPS 锁文件，正在编辑或运行中的文件强制跳过；
-5. **🌐 AI 审查与拓扑路由**：可视化管理 `用户手动确认 (P1) ➔ AI 自学沉淀 (P2) ➔ 系统内置 (P3)` 三级路由知识库。
+4. **🔒 在用保护 (In-Use Guard)**：自动检测文件排他句柄及 Office/WPS 锁文件，正在编辑或运行中的文件强制跳过。
 
 ---
 
@@ -157,7 +156,7 @@
 > **答：安全可控。**  
 > 1. 强保护 Windows 系统核心目录（`C:\Windows`、`System32`、`WinSxS` 等）永久拦截；  
 > 2. 清理默认进入系统回收站；  
-> 3. 一键归档均生成完整回滚快照，支持在「快照与安全回滚」页一键恢复原位。
+> 3. 一键归档均生成完整回滚快照，支持在 **「归档中心」** 一键恢复原位，并可配置过期自动清理天数。
 
 #### Q3：为什么我的软件/工程文件夹没有被拆成成千上万个碎文件？
 > **答：** 这正是 **BFS 逐层 AI 协同合集裁决 + 应用拓扑自动下沉** 的核心价值：引擎在扫描到独立软件、游戏、代码工程、模型包等不可拆分合集时会立即整包封印并剪枝，同时自动下沉至「应用管理」，既保证扫描飞快又彻底避免破坏程序结构。

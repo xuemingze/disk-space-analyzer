@@ -4,7 +4,7 @@ from typing import List, Optional
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
     QPushButton, QComboBox, QGroupBox, QFileDialog, QMessageBox,
-    QFrame, QCheckBox, QSpinBox, QInputDialog, QListView,
+    QFrame, QCheckBox, QSpinBox, QInputDialog, QListView, QTreeView,
     QListWidget, QListWidgetItem, QAbstractItemView, QScrollArea,
     QSizePolicy, QMenu, QApplication,
 )
@@ -241,6 +241,35 @@ class SettingsView(QWidget):
             row.addWidget(badge)
             arch_layout.addLayout(row)
 
+        mig_opts = QHBoxLayout()
+        mig_opts.setSpacing(16)
+        self.chk_mig_locks = QCheckBox("迁移前检测文件进程占用 (Restart Manager)")
+        self.chk_mig_locks.setChecked(True)
+        self.chk_mig_recycle = QCheckBox("清理原目录备份时移入系统回收站")
+        self.chk_mig_recycle.setChecked(True)
+        mig_opts.addWidget(self.chk_mig_locks)
+        mig_opts.addWidget(self.chk_mig_recycle)
+        mig_opts.addStretch()
+        arch_layout.addLayout(mig_opts)
+
+        arch_ttl_row = QHBoxLayout()
+        arch_ttl_row.setSpacing(10)
+        self.chk_arch_auto_del = QCheckBox("归档冷库到期自动删除 (类似分类回收站):")
+        self.chk_arch_auto_del.setChecked(True)
+        self.spin_arch_days = QSpinBox()
+        self.spin_arch_days.setRange(1, 3650)
+        self.spin_arch_days.setValue(30)
+        self.spin_arch_days.setSuffix(" 天")
+        self.cbo_arch_del_mode = QComboBox()
+        self.cbo_arch_del_mode.addItems(["到期移入系统回收站", "到期永久删除"])
+        self.btn_clean_expired_arch = self._sec_btn("🧹 立即清理过期归档", self._on_clean_expired_archives_now)
+        arch_ttl_row.addWidget(self.chk_arch_auto_del)
+        arch_ttl_row.addWidget(self.spin_arch_days)
+        arch_ttl_row.addWidget(self.cbo_arch_del_mode)
+        arch_ttl_row.addStretch()
+        arch_ttl_row.addWidget(self.btn_clean_expired_arch)
+        arch_layout.addLayout(arch_ttl_row)
+
         # 4. 忽略文件夹配置卡片
         ignore_layout = self._add_group("🚫 忽略文件夹与目录过滤 (Ignore Folders)")
         ignore_desc_layout = QHBoxLayout()
@@ -412,9 +441,16 @@ class SettingsView(QWidget):
         return True
 
     def add_ignore_folder(self):
-        dir_path = QFileDialog.getExistingDirectory(self, "选择要忽略的文件夹")
-        if dir_path:
-            self._add_single_ignore_path(dir_path, prompt_if_not_exist=False)
+        dlg = QFileDialog(self, "选择要忽略的文件夹（支持 Ctrl/Shift 多选）")
+        dlg.setFileMode(QFileDialog.Directory)
+        dlg.setOption(QFileDialog.ShowDirsOnly, True)
+        dlg.setOption(QFileDialog.DontUseNativeDialog, True)
+        for view in dlg.findChildren(QListView) + dlg.findChildren(QTreeView):
+            view.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        if dlg.exec():
+            for dir_path in dlg.selectedFiles():
+                if dir_path:
+                    self._add_single_ignore_path(dir_path, prompt_if_not_exist=False)
 
     def manual_add_ignore_folder(self):
         text, ok = QInputDialog.getText(
@@ -688,6 +724,15 @@ class SettingsView(QWidget):
         self.hash_combo.setCurrentIndex(1 if "sha" in str(val).lower() else 0)
         self._update_source_badge(self.src_hash_lbl, src)
 
+        if hasattr(self, "chk_mig_locks"):
+            self.chk_mig_locks.setChecked(bool(app_config.get("migration.check_locks", default=True)))
+            self.chk_mig_recycle.setChecked(bool(app_config.get("migration.use_recycle_bin", default=True)))
+        if hasattr(self, "chk_arch_auto_del"):
+            self.chk_arch_auto_del.setChecked(bool(app_config.get("archive_auto_delete.enabled", default=True)))
+            self.spin_arch_days.setValue(int(app_config.get("archive_auto_delete.retention_days", default=30) or 30))
+            use_rec = bool(app_config.get("archive_auto_delete.use_recycle_bin", default=True))
+            self.cbo_arch_del_mode.setCurrentIndex(0 if use_rec else 1)
+
         ignore_folders, src = app_config.get_with_source("ignore_folders", default=[])
         self.ignore_list.blockSignals(True)
         self.ignore_list.clear()
@@ -780,6 +825,17 @@ class SettingsView(QWidget):
         else:
             QMessageBox.warning(self, "连接失败", f"API 连通测试失败:\n{msg}")
 
+    def _on_clean_expired_archives_now(self):
+        from app.core.archive_ttl_cleaner import cleanup_expired_archives
+        from app.utils.file_helper import format_size
+        days = self.spin_arch_days.value()
+        use_rec = (self.cbo_arch_del_mode.currentIndex() == 0)
+        res = cleanup_expired_archives(retention_days=days, use_recycle_bin=use_rec, force=True)
+        QMessageBox.information(
+            self, "归档过期清理完成",
+            f"已按保留 {days} 天策略扫描归档台账：\n共清理 {res['cleaned_files']} 项过期归档，释放 {format_size(res['cleaned_bytes'])}。",
+        )
+
     def on_clear_hash_cache(self):
         if QMessageBox.question(self, "清空缓存", "确定要清空所有已缓存的文件哈希记录吗？", QMessageBox.Yes | QMessageBox.No) == QMessageBox.Yes:
             hash_cache.clear_cache()
@@ -805,7 +861,17 @@ class SettingsView(QWidget):
         }, level=level)
         app_config.set("hash_algorithm", "sha256" if self.hash_combo.currentIndex() == 1 else "md5", level=level)
         app_config.set("archive_dir", self.default_arch_input.text().strip(), level=level)
-        app_config.set("migration_dir", self.default_mig_input.text().strip(), level=level)
+        mig_dir = self.default_mig_input.text().strip()
+        app_config.set("migration_dir", mig_dir, level=level)
+        if hasattr(self, "chk_mig_locks"):
+            app_config.set("migration.default_app_dir", mig_dir, level=level)
+            app_config.set("migration.default_data_dir", mig_dir, level=level)
+            app_config.set("migration.check_locks", self.chk_mig_locks.isChecked(), level=level)
+            app_config.set("migration.use_recycle_bin", self.chk_mig_recycle.isChecked(), level=level)
+        if hasattr(self, "chk_arch_auto_del"):
+            app_config.set("archive_auto_delete.enabled", self.chk_arch_auto_del.isChecked(), level=level)
+            app_config.set("archive_auto_delete.retention_days", self.spin_arch_days.value(), level=level)
+            app_config.set("archive_auto_delete.use_recycle_bin", self.cbo_arch_del_mode.currentIndex() == 0, level=level)
         app_config.set("ignore_folders", ignore_folders, level=level)
 
         custom_apps = [self.custom_app_list.item(i).text() for i in range(self.custom_app_list.count())]

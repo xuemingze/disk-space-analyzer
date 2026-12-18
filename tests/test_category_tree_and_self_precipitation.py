@@ -64,7 +64,7 @@ def test_r1_inplace_edit_f2_and_ai_audit_latency_and_safety():
     assert grid.table_view.verticalHeader().defaultSectionSize() == 44
     assert grid.table_view.verticalHeader().sectionResizeMode(0) == QHeaderView.Fixed
     assert grid.table_view.columnWidth(0) == 50
-    assert grid.table_view.columnWidth(2) == 240
+    assert grid.table_view.columnWidth(6) == 240
 
     # 2. 验证 F2 拦截逻辑
     mock_event = QKeyEvent(QEvent.KeyPress, Qt.Key_F2, Qt.NoModifier)
@@ -342,15 +342,13 @@ def test_ui_home_view_four_tables_isomorphic_sync_and_chart_recalculate():
         }
     ]
 
-    # 装载四大表格
+    # 装载精简后明细表格
     home.global_detail_table.populate_data(mock_data)
     home.duplicate_table.populate_data([mock_data[0]]) # large_project.zip
-    home.top100_table.populate_data([mock_data[0]])    # large_project.zip
 
     # 验证初始数据装载
     assert home.global_detail_table.source_model.rowCount() == 2
     assert home.duplicate_table.source_model.rowCount() == 1
-    assert home.top100_table.source_model.rowCount() == 1
 
     # 触发建议规划路径修改信号 (模拟在全局明细表中修改)
     modified_item = dict(mock_data[0])
@@ -360,14 +358,10 @@ def test_ui_home_view_four_tables_isomorphic_sync_and_chart_recalculate():
 
     home.on_asset_path_edited(modified_item, new_path)
 
-    # 验证四大表格已同构同步
+    # 验证表格已同构同步
     dup_item = home.duplicate_table.source_model._data[0]
     assert dup_item["suggested_archive_path"] == new_path
     assert dup_item["category"] == "代码项目与依赖 (Dev & Code) / 前端工程"
-
-    top_item = home.top100_table.source_model._data[0]
-    assert top_item["suggested_archive_path"] == new_path
-    assert top_item["category"] == "代码项目与依赖 (Dev & Code) / 前端工程"
 
     # 验证空间分布已完成多级聚合重算
     stats = home.current_scan_result.get("category_stats", {}) if home.current_scan_result else {}
@@ -401,7 +395,7 @@ def test_adversarial_inplace_edit_rollback_on_failure():
     grid.source_model.dataChanged.connect(lambda tl, br, roles: changed_ranges.append((tl.column(), br.column())))
 
     # 模拟就地编辑为非法系统关键目录
-    idx = grid.source_model.index(0, 2)
+    idx = grid.source_model.index(0, 6)
     with patch("PySide6.QtWidgets.QMessageBox.warning") as mock_warn:
         grid.source_model.setData(idx, "C:/Windows/System32/evil_payload")
 
@@ -764,7 +758,6 @@ def test_adversarial_home_view_sync_redundant_and_top100():
 
     home.global_detail_table.populate_data(home.current_scan_result["all_scanned_files"])
     home.duplicate_table.populate_data(home.current_scan_result["redundant_files"])
-    home.top100_table.populate_data(home.current_scan_result["top_100_files"])
 
     # 触发路径编辑
     edit_item = dict(target_file)

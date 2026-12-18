@@ -523,6 +523,7 @@ class TopItemRow(QFrame):
 
     item_clicked = Signal(int)      # target tab index in Review Workbench
     archive_clicked = Signal(str)   # item absolute path
+    migrate_clicked = Signal(str)   # item absolute path
     delete_clicked = Signal(str)    # item absolute path
 
     def __init__(
@@ -610,6 +611,18 @@ class TopItemRow(QFrame):
         size_lbl.setStyleSheet("font-size: 13.5px; font-weight: 600; color: #18181B;")
         row.addWidget(size_lbl)
 
+        self.btn_migrate = QPushButton("迁移")
+        self.btn_migrate.setCursor(QCursor(Qt.PointingHandCursor))
+        self.btn_migrate.setFixedSize(48, 26)
+        self.btn_migrate.setToolTip(f"NTFS 无损迁移至目标盘并保留原位联接:\n{path_text}")
+        self.btn_migrate.setStyleSheet(
+            "QPushButton { background-color: #EFF6FF; color: #2563EB; border: 1px solid #BFDBFE; "
+            "border-radius: 6px; font-size: 11.5px; font-weight: 600; padding: 0 6px; }"
+            "QPushButton:hover { background-color: #DBEAFE; border-color: #93C5FD; }"
+        )
+        self.btn_migrate.clicked.connect(lambda _=False, p=path_text: self.migrate_clicked.emit(p))
+        row.addWidget(self.btn_migrate, 0, Qt.AlignVCenter)
+
         self.btn_archive = QPushButton("归档")
         self.btn_archive.setCursor(QCursor(Qt.PointingHandCursor))
         self.btn_archive.setFixedSize(48, 26)
@@ -644,6 +657,7 @@ class TopReclaimableListCard(QWidget):
     """'上次扫描的大头' section header + white rounded list card."""
 
     open_review_requested = Signal(int)  # tab index
+    migrate_item_requested = Signal(str) # item absolute path
     archive_item_requested = Signal(str) # item absolute path
     delete_item_requested = Signal(str)  # item absolute path
 
@@ -659,7 +673,7 @@ class TopReclaimableListCard(QWidget):
         self.section_title = QLabel("上次扫描的大头")
         self.section_title.setStyleSheet("font-size: 14px; font-weight: 700; color: #18181B;")
 
-        self.hint_lbl = QLabel("点一项打开审查页，或直接点击右侧「归档 / 删除」快捷治理")
+        self.hint_lbl = QLabel("点一项打开审查页，或直接点击右侧「迁移 / 归档 / 删除」快捷治理")
         self.hint_lbl.setStyleSheet("font-size: 12px; color: #8E8E96;")
 
         self.open_all_btn = QPushButton("全部明细 →")
@@ -755,6 +769,7 @@ class TopReclaimableListCard(QWidget):
                 show_divider=(idx < len(display_items) - 1),
             )
             row.item_clicked.connect(self.open_review_requested.emit)
+            row.migrate_clicked.connect(self.migrate_item_requested.emit)
             row.archive_clicked.connect(self.archive_item_requested.emit)
             row.delete_clicked.connect(self.delete_item_requested.emit)
             self.card_layout.addWidget(row)

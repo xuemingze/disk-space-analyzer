@@ -322,6 +322,29 @@ class RegistryAppDetector:
                 cls._cached_roots_sorted = None
             except ImportError:
                 pass
+        # 补充 %LOCALAPPDATA%\Programs 直接子目录（仅含可执行文件的独立应用）
+        local_programs = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs")
+        if local_programs and os.path.isdir(local_programs):
+            try:
+                with os.scandir(local_programs) as it:
+                    for ent in it:
+                        if not ent.is_dir(follow_symlinks=False):
+                            continue
+                        norm_p = os.path.normpath(ent.path)
+                        low_p = os.path.normcase(norm_p)
+                        if low_p in apps:
+                            continue
+                        try:
+                            with os.scandir(norm_p) as sub_it:
+                                has_exe = any(s.is_file(follow_symlinks=False) and s.name.lower().endswith(".exe") for s in sub_it)
+                        except Exception:
+                            has_exe = False
+                        if has_exe:
+                            apps[low_p] = InstalledAppInfo(name=ent.name, install_root=norm_p, publisher="本地用户应用", source="registry")
+                cls._cached_apps = apps
+                cls._cached_roots_sorted = None
+            except Exception:
+                pass
         try:
             from app.core.events import event_bus
             event_bus.publish_app_topology_updated(0, len(apps))

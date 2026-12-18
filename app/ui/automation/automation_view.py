@@ -56,14 +56,12 @@ class AutomationCenterView(QWidget):
         self.btn_sub_schedule = QPushButton("⏰ 计划任务")
         self.btn_sub_quick = QPushButton("⚡ 快速整理")
         self.btn_sub_cli = QPushButton("💻 命令行与脚本")
-        self.btn_sub_ai_audit = QPushButton("🌐 AI审查与拓扑路由")
 
         sub_btns = [
             (self.btn_sub_monitor, 0),
             (self.btn_sub_schedule, 1),
             (self.btn_sub_quick, 2),
             (self.btn_sub_cli, 3),
-            (self.btn_sub_ai_audit, 4)
         ]
 
         btn_qss = """
@@ -110,18 +108,18 @@ class AutomationCenterView(QWidget):
         self.page_schedule = ScheduleTaskPage()
         self.page_quick = QuickOrganizePage()
         self.page_cli = CliScriptPage()
-        self.page_ai_audit = AiAuditRoutingPage()
 
         self.sub_stack.addWidget(self.page_monitor)
         self.sub_stack.addWidget(self.page_schedule)
         self.sub_stack.addWidget(self.page_quick)
         self.sub_stack.addWidget(self.page_cli)
-        self.sub_stack.addWidget(self.page_ai_audit)
 
         main_layout.addWidget(self.sub_stack, 1)
 
     def switch_subpage(self, index: int):
         """切换自动化中心子页面"""
+        if not (0 <= index < self.sub_stack.count()):
+            index = 0
         self.sub_stack.setCurrentIndex(index)
         if index == 0:
             self.btn_sub_monitor.setChecked(True)
@@ -131,8 +129,6 @@ class AutomationCenterView(QWidget):
             self.btn_sub_quick.setChecked(True)
         elif index == 3:
             self.btn_sub_cli.setChecked(True)
-        elif index == 4:
-            self.btn_sub_ai_audit.setChecked(True)
 
     def showEvent(self, event):
         super().showEvent(event)

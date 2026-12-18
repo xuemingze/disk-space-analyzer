@@ -225,6 +225,7 @@ class AppManagerView(QWidget):
 
         _mk_batch_btn("选择全部", self._select_all_filtered, "background:#F4F4F6;color:#27272A;border:1px solid #E4E4E8;border-radius:6px;padding:0 10px;font-size:11.5px;font-weight:600;")
         self.btn_batch_ai = _mk_batch_btn("🤖 批量研判", self._batch_ai_judge_selected, "background:#EFF6FF;color:#2563EB;border:1px solid #BFDBFE;border-radius:6px;padding:0 10px;font-size:11.5px;font-weight:600;")
+        _mk_batch_btn("🚚 批量迁移", self._batch_migrate_selected_apps, "background:#ECFDF5;color:#15803D;border:1px solid #BBF7D0;border-radius:6px;padding:0 10px;font-size:11.5px;font-weight:600;")
         _mk_batch_btn("🛡️ 批量拉黑", self._batch_blacklist_selected, "background:#FFF3E6;color:#D96B16;border:1px solid #FCD8B6;border-radius:6px;padding:0 10px;font-size:11.5px;font-weight:600;")
         _mk_batch_btn("🔓 批量解禁", self._batch_unblacklist_selected, "background:#FEF2F2;color:#DC2626;border:1px solid #FCA5A5;border-radius:6px;padding:0 10px;font-size:11.5px;")
         _mk_batch_btn("🗑️ 批量移除", self._batch_remove_selected, "background:#F4F4F6;color:#DC2626;border:1px solid #E4E4E8;border-radius:6px;padding:0 10px;font-size:11.5px;")
@@ -280,6 +281,15 @@ class AppManagerView(QWidget):
         # 子页 2：软件下载平台抓取与 AI 知识基态页
         self.platform_page = self._build_platform_crawler_page()
         self.sub_stack.addWidget(self.platform_page)
+
+        # 子页 3 & 4：应用数据无损迁移 & 迁移记录台账
+        from app.ui.components.migration_panels import AppDataMigrationPanel, MigrationRecordsPanel
+        self.data_migration_page = AppDataMigrationPanel(self)
+        self.migration_records_page = MigrationRecordsPanel(self)
+        self.data_migration_page.records_changed.connect(self.migration_records_page.reload_records)
+        self.migration_records_page.records_changed.connect(self.data_migration_page.reload_data)
+        self.sub_stack.addWidget(self.data_migration_page)
+        self.sub_stack.addWidget(self.migration_records_page)
 
     def reload_apps(self, force: bool = False):
         """重新拉取注册表、系统组件、AI 扫描下沉与自定义应用字典"""
@@ -649,11 +659,49 @@ class AppManagerView(QWidget):
             dlg.insight_applied.connect(self._on_single_ai_insight_applied)
             dlg.exec()
 
+    def _batch_migrate_selected_apps(self):
+        apps = self._get_selected_apps()
+        if not apps:
+            QMessageBox.information(self, "提示", "请先选中至少一个应用！")
+            return
+        dest_root = str(app_config.get("migration.default_app_dir", default=str(app_config.get("migration_dir", default="D:\\软件与文件迁移")))).strip()
+        if not dest_root:
+            dest_root = QFileDialog.getExistingDirectory(self, "选择应用迁移目标根目录")
+        if not dest_root:
+            return
+        from app.core.junction_migrator import JunctionMigrator
+        check_locks = bool(app_config.get("migration.check_locks", default=True))
+        use_recycle = bool(app_config.get("migration.use_recycle_bin", default=True))
+        ok_cnt, errs = 0, []
+        for a in apps:
+            res = JunctionMigrator.migrate_directory(
+                source_path=a.install_root, dest_root=dest_root,
+                item_name=a.name, item_type="应用",
+                check_locks=check_locks, use_recycle_bin=use_recycle,
+            )
+            if res.get("ok"):
+                ok_cnt += 1
+            else:
+                errs.append(f"{a.name}: {res.get('error')}")
+        self.migration_records_page.reload_records()
+        if errs:
+            QMessageBox.warning(self, "应用迁移结果", f"成功 {ok_cnt} 项，失败 {len(errs)} 项：\n" + "\n".join(errs[:5]))
+        else:
+            QMessageBox.information(self, "应用迁移完成", f"✅ 已无损迁移 {ok_cnt} 款应用并建立 NTFS 目录联接！")
+
     def switch_subpage(self, sub_index: int):
-        """切换左侧子菜单：0=用户沉淀, 1=系统自查, 2=软件下载平台抓取"""
+        """切换左侧子菜单：0=用户沉淀, 1=系统自查, 2=软件下载平台抓取, 3=数据迁移, 4=迁移记录"""
         if sub_index == 2:
             self.sub_stack.setCurrentIndex(1)
             self._refresh_platform_catalog_table()
+            return
+        if sub_index == 3:
+            self.sub_stack.setCurrentIndex(2)
+            self.data_migration_page.reload_data()
+            return
+        if sub_index == 4:
+            self.sub_stack.setCurrentIndex(3)
+            self.migration_records_page.reload_records()
             return
         self.sub_stack.setCurrentIndex(0)
         if sub_index == 0:
@@ -895,6 +943,18 @@ class AppManagerView(QWidget):
         else:
             self._dirty = True
             self.lbl_stats.setText(f"已收录 {total_count} 款应用（刚自动下沉 +{added_count} 个新合集）")
+
+    def closeEvent(self, event):
+        if hasattr(self, "data_migration_page"):
+            self.data_migration_page.stop_workers()
+        for w in (getattr(self, "_batch_worker", None), getattr(self, "_crawl_worker", None)):
+            if w and w.isRunning():
+                w.requestInterruption()
+                w.quit()
+                if not w.wait(300):
+                    w.terminate()
+                    w.wait(200)
+        super().closeEvent(event)
 
     def showEvent(self, event):
         super().showEvent(event)

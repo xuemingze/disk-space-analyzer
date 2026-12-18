@@ -507,7 +507,7 @@ def test_home_view_deduplicates_migrate_button_in_favor_of_archive():
     app = QApplication.instance() or QApplication(sys.argv)
     view = HomeView()
     assert hasattr(view, "btn_archive")
-    assert not hasattr(view, "btn_migrate")
+    assert hasattr(view, "btn_migrate")  # 迁移（留联接）与归档（分类入库）双语义并存
     view.close()
 
 

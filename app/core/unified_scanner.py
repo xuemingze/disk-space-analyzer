@@ -10,6 +10,7 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 from app.core.app_detector import AppDetector
 from app.core.category_manager import global_category_manager
 from app.core.domain_models import AssetUnit, ScannedAsset  # noqa: F401
+from app.core.junction_migrator import is_junction_path
 from app.core.metadata_extractor import MetadataExtractorFactory
 from app.utils.file_helper import (
     categorize_file_by_ext,
@@ -357,6 +358,8 @@ class UnifiedScanner:
                         if on_ignore_callback:
                             on_ignore_callback(d_path)
                         continue
+                    if is_junction_path(d_path):
+                        continue
                     real_d = _real_dir_key(d_path, is_link_hint=d_entry.is_symlink())
                     if real_d in visited:
                         continue
@@ -610,6 +613,8 @@ class UnifiedScanner:
                     if is_ignored(d_path):
                         if on_ignore_callback:
                             on_ignore_callback(d_path)
+                        continue
+                    if is_junction_path(d_path):
                         continue
                     real_d = _real_dir_key(d_path, is_link_hint=d_entry.is_symlink())
                     if real_d in visited:

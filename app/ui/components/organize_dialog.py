@@ -57,20 +57,17 @@ class TreeInplaceItemDelegate(QStyledItemDelegate):
             }
         """)
 
-        # 候选联想与历史建议 (QCompleter)
-        if col == 2:
-            candidates = HistorySuggestionProvider.get_category_suggestions()
-        else:
-            item = self.dialog.tree.itemFromIndex(index)
-            u_data = item.data(0, Qt.UserRole) if item else {}
-            gdata = u_data.get("data", {}) if isinstance(u_data, dict) else {}
-            app_name = gdata.get("app_name", "")
-            cat = gdata.get("effective_category", gdata.get("suggested_category", ""))
-            candidates = HistorySuggestionProvider.get_path_suggestions(
-                dest_root=self.dialog.destination_root,
-                current_cat=cat,
-                app_name=app_name
-            )
+        # 候选联想与历史建议 (QCompleter) - 第 2 列为目标规划路径
+        item = self.dialog.tree.itemFromIndex(index)
+        u_data = item.data(0, Qt.UserRole) if item else {}
+        gdata = u_data.get("data", {}) if isinstance(u_data, dict) else {}
+        app_name = gdata.get("app_name", "")
+        cat = gdata.get("effective_category", gdata.get("suggested_category", ""))
+        candidates = HistorySuggestionProvider.get_path_suggestions(
+            dest_root=self.dialog.destination_root,
+            current_cat=cat,
+            app_name=app_name
+        )
 
         if candidates:
             completer = QCompleter(candidates, editor)
@@ -115,8 +112,6 @@ class TreeInplaceItemDelegate(QStyledItemDelegate):
             return
 
         if col == 2:
-            self.dialog._on_category_edited(item, new_text)
-        elif col == 3:
             self.dialog._on_path_edited(item, new_text)
 
     def updateEditorGeometry(self, editor, option, index):
@@ -232,11 +227,11 @@ class OrganizePreviewDialog(QDialog):
 
         layout.addWidget(stats_frame)
 
-        # 3. 核心目录树表格 (QTreeWidget)
+        # 3. 核心目录树表格 (QTreeWidget) - 已移除重复的“建议归档分类”列
         self.tree = QTreeWidget()
-        self.tree.setColumnCount(10)
+        self.tree.setColumnCount(9)
         self.tree.setHeaderLabels([
-            "目录 / 文件单元", "所属 App / 工具", "建议归档分类", "目标规划路径",
+            "目录 / 文件单元", "所属 App / 工具", "目标规划路径",
             "识别依据 / 特征", "数量 / 大小", "置信度", "安全等级", "操作", "任务与报告关联"
         ])
         self.tree.setAlternatingRowColors(False)
@@ -247,7 +242,6 @@ class OrganizePreviewDialog(QDialog):
         # 绑定专用就地微调编辑委托 (防清空重写、历史候选预览、F2/双击激活)
         self.tree_delegate = TreeInplaceItemDelegate(self, self.tree)
         self.tree.setItemDelegateForColumn(2, self.tree_delegate)
-        self.tree.setItemDelegateForColumn(3, self.tree_delegate)
         self.tree.setEditTriggers(
             QAbstractItemView.DoubleClicked |
             QAbstractItemView.EditKeyPressed |
@@ -258,22 +252,20 @@ class OrganizePreviewDialog(QDialog):
         header.setSectionResizeMode(0, QHeaderView.Interactive)
         self.tree.setColumnWidth(0, 240)
         header.setSectionResizeMode(1, QHeaderView.Interactive)
-        self.tree.setColumnWidth(1, 140)
+        self.tree.setColumnWidth(1, 150)
         header.setSectionResizeMode(2, QHeaderView.Interactive)
-        self.tree.setColumnWidth(2, 120)
-        header.setSectionResizeMode(3, QHeaderView.Interactive)
-        self.tree.setColumnWidth(3, 160)
-        header.setSectionResizeMode(4, QHeaderView.Stretch)
+        self.tree.setColumnWidth(2, 210)
+        header.setSectionResizeMode(3, QHeaderView.Stretch)
+        header.setSectionResizeMode(4, QHeaderView.Interactive)
+        self.tree.setColumnWidth(4, 110)
         header.setSectionResizeMode(5, QHeaderView.Interactive)
-        self.tree.setColumnWidth(5, 80)
+        self.tree.setColumnWidth(5, 60)
         header.setSectionResizeMode(6, QHeaderView.Interactive)
-        self.tree.setColumnWidth(6, 60)
+        self.tree.setColumnWidth(6, 80)
         header.setSectionResizeMode(7, QHeaderView.Interactive)
         self.tree.setColumnWidth(7, 80)
         header.setSectionResizeMode(8, QHeaderView.Interactive)
-        self.tree.setColumnWidth(8, 80)
-        header.setSectionResizeMode(9, QHeaderView.Interactive)
-        self.tree.setColumnWidth(9, 120)
+        self.tree.setColumnWidth(8, 120)
 
         layout.addWidget(self.tree, 1)
 
@@ -307,6 +299,15 @@ class OrganizePreviewDialog(QDialog):
 
         btn_bar.addStretch()
 
+        self.btn_migrate_selected = QPushButton("🚚 迁移所选")
+        self.btn_migrate_selected.setStyleSheet(
+            "font-size: 13px; font-weight: bold; background-color: #EFF6FF; color: #2563EB; "
+            "border: 1px solid #BFDBFE; border-radius: 6px; padding: 8px 18px;"
+        )
+        self.btn_migrate_selected.setToolTip("将勾选的目录通过 NTFS 目录联接无损迁移至目标盘并保留原位联接")
+        self.btn_migrate_selected.clicked.connect(self.execute_migrate_selected)
+        btn_bar.addWidget(self.btn_migrate_selected)
+
         self.btn_execute = QPushButton("🚀 确认并开始后台归档")
         self.btn_execute.setStyleSheet(
             "font-size: 13px; font-weight: bold; background-color: #059669; border-color: #1E9E5A; padding: 8px 22px;"
@@ -326,7 +327,7 @@ class OrganizePreviewDialog(QDialog):
             curr_item = self.tree.currentItem()
             if curr_item:
                 curr_col = self.tree.currentColumn()
-                target_col = curr_col if curr_col in (2, 3) else 3
+                target_col = 2
                 self.tree.editItem(curr_item, target_col)
                 return
         super().keyPressEvent(event)
@@ -383,8 +384,9 @@ class OrganizePreviewDialog(QDialog):
                 from app.utils.file_helper import is_system_critical_path
                 is_system_path = is_system_critical_path(orig_root)
             
+            act_val = str(group.get("action") or "").strip()
             default_checked = False
-            if (not require_conf) and conf >= 0.7 and (not unrecognized) and (not is_system_path):
+            if (not require_conf) and conf >= 0.7 and (not unrecognized) and (not is_system_path) and act_val not in ("保留", "跳过", "忽略"):
                 default_checked = True
                 auto_checked_count += 1
             else:
@@ -409,7 +411,7 @@ class OrganizePreviewDialog(QDialog):
             group_item.setText(0, f"📦 {display_name}")
             group_item.setToolTip(0, orig_root)
             
-            for col in range(10):
+            for col in range(9):
                 group_item.setBackground(col, folder_bg)
                 group_item.setForeground(col, folder_fg)
                 
@@ -441,60 +443,56 @@ class OrganizePreviewDialog(QDialog):
                 group_item.setForeground(1, QBrush(QColor("#18181B")))
             group_item.setFont(1, font)
             
-            # 第 2 列：建议归档分类 (采用 TreeInplaceItemDelegate 就地编辑，防清空 + 历史联想)
-            curr_cat = group.get("effective_category") or group.get("suggested_category", "未分类/待人工确认")
-            group_item.setText(2, curr_cat)
-            group_item.setTextAlignment(2, Qt.AlignCenter)
-            group_item.setForeground(2, QBrush(QColor("#0284C7")))
-            group_item.setToolTip(2, f"建议归档分类: {curr_cat}\n[双击或按 F2 就地微调修改，输入时有历史候选联想]")
-            
-            # 第 3 列：建议目标规划路径 (采用 TreeInplaceItemDelegate 就地编辑，防清空 + 历史联想)
-            rec_subpath = group.get("recommended_subpath", "")
+            # 第 2 列：目标规划路径 (采用 TreeInplaceItemDelegate 就地编辑，防清空 + 历史联想)
             target_path_str = group.get("target_root", "")
-            group_item.setText(3, target_path_str)
-            group_item.setForeground(3, QBrush(QColor("#D96B16")))
-            tip_parts = [f"建议目标规划路径: {target_path_str}"]
-            if rec_subpath:
-                tip_parts.append(f"推荐细分子层级: {rec_subpath}")
-            tip_parts.append("[双击或按 F2 就地微调修改，输入时有历史候选联想]")
-            group_item.setToolTip(3, "\n".join(tip_parts))
+            group_item.setText(2, target_path_str)
+            group_item.setForeground(2, QBrush(QColor("#D96B16")))
+            group_item.setToolTip(2, f"{target_path_str}\n[双击或按 F2 就地微调修改]")
             
-            # 第 4 列：研判依据
-            corr_prefix = ""
-            if is_corrected:
-                c_tag = correction_rec.get("diagnostic_tag") if isinstance(correction_rec, dict) else (getattr(correction_rec, "diagnostic_tag", "[AI已纠偏]") if correction_rec else "[AI已纠偏]")
-                corr_prefix = f"{c_tag} "
-
-            if rec_subpath:
-                rationale_text = group.get("rationale", "")
-                if rec_subpath not in rationale_text:
-                    group_item.setText(4, f"{corr_prefix}[{rec_subpath}] {rationale_text}")
-                else:
-                    group_item.setText(4, f"{corr_prefix}{rationale_text}")
-                group_item.setToolTip(4, f"推荐细分子层级: {rec_subpath}\n识别依据: {rationale_text}")
-            else:
-                group_item.setText(4, f"{corr_prefix}{group.get('rationale', '')}")
+            # 第 3 列：识别依据（只显示依据后面的纯正文，不显示推荐细分子层级与前缀）
+            rationale_text = str(group.get("rationale", "") or "").strip()
+            for prefix_strip in ("识别依据:", "识别依据：", "依据理由:", "依据理由："):
+                if prefix_strip in rationale_text:
+                    rationale_text = rationale_text.split(prefix_strip, 1)[-1].strip()
+            group_item.setText(3, rationale_text)
+            group_item.setToolTip(3, rationale_text)
             
-            total_size = sum(s.get("size", 0) for s in sub_items)
-            size_str = f"{len(sub_items)} 项 ({format_size(total_size)})"
-            group_item.setText(5, size_str)
-            group_item.setTextAlignment(5, Qt.AlignRight | Qt.AlignVCenter)
+            # 第 4 列：数量 / 大小（优先从 group 元数据/子项累加，若为 0 则真实统计物理目录大小）
+            grp_count = int(group.get("file_count") or 0) or len(sub_items)
+            total_size = int(group.get("total_size") or group.get("size") or 0)
+            if total_size <= 0:
+                total_size = sum(int(s.get("size", 0) or 0) for s in sub_items)
+            if total_size <= 0:
+                probe_p = group.get("original_root") or (sub_items[0].get("source_path") if sub_items else "")
+                if probe_p and os.path.isdir(probe_p):
+                    from app.core.unified_scanner import fast_aggregate_directory
+                    total_size, calc_files, _ = fast_aggregate_directory(probe_p, max_files_limit=50000)
+                    if calc_files > 0:
+                        grp_count = calc_files
+                elif probe_p and os.path.isfile(probe_p):
+                    try:
+                        total_size = os.path.getsize(probe_p)
+                    except OSError:
+                        pass
+            size_str = f"{grp_count:,} 项 ({format_size(total_size)})"
+            group_item.setText(4, size_str)
+            group_item.setTextAlignment(4, Qt.AlignRight | Qt.AlignVCenter)
             
-            group_item.setText(6, f"{conf * 100:.0f}%")
+            group_item.setText(5, f"{conf * 100:.0f}%")
+            group_item.setTextAlignment(5, Qt.AlignCenter)
+            
+            group_item.setText(6, risk)
             group_item.setTextAlignment(6, Qt.AlignCenter)
-            
-            group_item.setText(7, risk)
-            group_item.setTextAlignment(7, Qt.AlignCenter)
-            group_item.setForeground(7, QBrush(risk_color))
+            group_item.setForeground(6, QBrush(risk_color))
             
             action_text = group.get("action", "")
-            group_item.setText(8, action_text)
-            group_item.setTextAlignment(8, Qt.AlignCenter)
+            group_item.setText(7, action_text)
+            group_item.setTextAlignment(7, Qt.AlignCenter)
             if is_corrected or action_text == "已纠偏":
-                group_item.setForeground(8, QBrush(QColor("#7C3AED")))
+                group_item.setForeground(7, QBrush(QColor("#7C3AED")))
             
             task_info = f"R:{group.get('report_id','-')} | T:{group.get('task_id','-')}"
-            group_item.setText(9, task_info)
+            group_item.setText(8, task_info)
             
             if sub_items:
                 dummy = QTreeWidgetItem(group_item)
@@ -624,9 +622,7 @@ class OrganizePreviewDialog(QDialog):
                     sub["target_path"] = self._sub_target_path(dest_obj, sub, o_dir)
 
         orig_root = group.get("original_root", "")
-        if new_cat is not None:
-            item.setText(2, new_cat)
-        item.setText(3, new_target)
+        item.setText(2, new_target)
         item.setText(1, f"{group.get('app_name', Path(orig_root).name)} [User]")
         item.setForeground(1, QBrush(QColor("#D97706")))
 
@@ -637,9 +633,7 @@ class OrganizePreviewDialog(QDialog):
                 sub = c_data["data"]
                 sub["target_path"] = self._sub_target_path(dest_obj, sub, is_dir)
                 child.setData(0, Qt.UserRole, c_data)
-                if new_cat is not None:
-                    child.setText(2, new_cat)
-                child.setText(3, sub["target_path"])
+                child.setText(2, sub["target_path"])
 
         for sub in group.get("sub_items", []):
             sub["target_path"] = self._sub_target_path(dest_obj, sub, is_dir)
@@ -707,7 +701,7 @@ class OrganizePreviewDialog(QDialog):
             sub = u_data["data"]
             sub["target_path"] = new_path_str
             item.setData(0, Qt.UserRole, u_data)
-            item.setText(3, new_path_str)
+            item.setText(2, new_path_str)
             if sub.get("name"):
                 TopologyRoutingTable.instance().record_user_override(
                     pattern_or_name=sub["name"],
@@ -745,17 +739,16 @@ class OrganizePreviewDialog(QDialog):
             ch.setFlags(ch.flags() | Qt.ItemIsUserCheckable | Qt.ItemIsAutoTristate | Qt.ItemIsEditable | Qt.ItemIsEnabled | Qt.ItemIsSelectable)
             ch.setCheckState(0, parent_check_state)
             ch.setData(0, Qt.UserRole, {"type": "file", "data": sub, "parent_group": group})
-            vals = (sub.get("relative_path", ""), "-", child_cat, sub.get("target_path", ""), "包含在目录单元中", format_size(sub.get("size", 0)), "-", risk, action_txt, trace_txt)
+            vals = (sub.get("relative_path", ""), "-", sub.get("target_path", ""), "包含在目录单元中", format_size(sub.get("size", 0)), "-", risk, action_txt, trace_txt)
             for c_col, v in enumerate(vals):
                 ch.setText(c_col, v)
                 ch.setBackground(c_col, child_bg)
                 ch.setForeground(c_col, child_fg)
-            for c_col in (2, 6, 7, 8):
+            for c_col in (5, 6, 7):
                 ch.setTextAlignment(c_col, Qt.AlignCenter)
-            ch.setTextAlignment(5, Qt.AlignRight | Qt.AlignVCenter)
-            ch.setForeground(2, cat_fg)
-            ch.setForeground(3, path_fg)
-            ch.setForeground(7, risk_fg)
+            ch.setTextAlignment(4, Qt.AlignRight | Qt.AlignVCenter)
+            ch.setForeground(2, path_fg)
+            ch.setForeground(6, risk_fg)
             new_children.append(ch)
             if len(new_children) >= 500:
                 item.addChildren(new_children)
@@ -914,6 +907,61 @@ class OrganizePreviewDialog(QDialog):
             # Do not close dialog, let user decide if they want to exit
         except Exception as e:
             QMessageBox.critical(self, "导出失败", f"无法写入文件: {e}")
+
+    def execute_migrate_selected(self):
+        """将目录树中勾选的目录通过 NTFS Junction 无损迁移至目标盘"""
+        from app.config import app_config
+        from app.core.junction_migrator import JunctionMigrator
+        from PySide6.QtWidgets import QFileDialog
+
+        selected_dirs: List[Tuple[Any, Dict[str, Any], str]] = []
+        for i in range(self.tree.topLevelItemCount()):
+            top_item = self.tree.topLevelItem(i)
+            if top_item.checkState(0) != Qt.Unchecked:
+                u_data = top_item.data(0, Qt.UserRole) or {}
+                grp = u_data.get("data", {}) if isinstance(u_data, dict) else {}
+                orig_root = str(grp.get("original_root") or "").strip()
+                if orig_root and os.path.isdir(orig_root):
+                    selected_dirs.append((top_item, grp, orig_root))
+
+        if not selected_dirs:
+            QMessageBox.information(self, "提示", "请先勾选至少一个物理目录（NTFS 目录联接迁移仅支持目录）。")
+            return
+
+        dest_root = str(app_config.get("migration.default_data_dir", default=str(app_config.get("migration_dir", default="D:\\软件与文件迁移")))).strip()
+        if not dest_root:
+            dest_root = QFileDialog.getExistingDirectory(self, "选择迁移目标根目录")
+        if not dest_root:
+            return
+        if QMessageBox.question(
+            self, "确认无损迁移",
+            f"将把勾选的 {len(selected_dirs)} 个目录无损迁移至:\n{dest_root}\n并在原路径保留透明 NTFS 目录联接，是否继续？",
+            QMessageBox.Yes | QMessageBox.No,
+        ) != QMessageBox.Yes:
+            return
+
+        check_locks = bool(app_config.get("migration.check_locks", default=True))
+        use_recycle = bool(app_config.get("migration.use_recycle_bin", default=True))
+        ok_items, errs = [], []
+        for top_item, grp, orig_root in selected_dirs:
+            res = JunctionMigrator.migrate_directory(
+                source_path=orig_root, dest_root=dest_root,
+                item_name=str(grp.get("app_name") or os.path.basename(orig_root)),
+                item_type="应用数据", check_locks=check_locks, use_recycle_bin=use_recycle,
+            )
+            if res.get("ok"):
+                ok_items.append(top_item)
+            else:
+                errs.append(f"{os.path.basename(orig_root)}: {res.get('error')}")
+        for it in ok_items:
+            idx = self.tree.indexOfTopLevelItem(it)
+            if idx >= 0:
+                self.tree.takeTopLevelItem(idx)
+        self._update_stats()
+        if errs:
+            QMessageBox.warning(self, "迁移结果", f"成功 {len(ok_items)} 项，失败 {len(errs)} 项：\n" + "\n".join(errs[:5]))
+        else:
+            QMessageBox.information(self, "迁移完成", f"✅ 成功无损迁移 {len(ok_items)} 个目录并建立 NTFS 目录联接！")
 
     def execute_archive(self):
         """收集勾选的项目并启动后台流式归档"""

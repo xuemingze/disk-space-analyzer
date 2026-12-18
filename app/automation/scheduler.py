@@ -66,7 +66,11 @@ class TaskScheduler(QThread):
     def stop(self):
         """平滑停止调度线程"""
         self._is_running = False
-        self.wait(3000)
+        self.requestInterruption()
+        self.quit()
+        if not self.wait(400):
+            self.terminate()
+            self.wait(200)
 
     def run(self):
         app_logger.info("自动化中心: 计划任务调度器已启动")

@@ -122,14 +122,6 @@ class QuickOrganizePage(QWidget):
         top_box.addWidget(lbl_desc)
         hdr.addLayout(top_box)
         hdr.addStretch()
-
-        btn_routing = QPushButton("🌐 拓扑路由知识库")
-        btn_routing.setStyleSheet(
-            "QPushButton { background-color: #FFFFFF; color: #18181B; border: 1px solid #EAEAEF; border-radius: 6px; padding: 6px 14px; font-size: 12px; font-weight: 500; }"
-            "QPushButton:hover { background-color: #FFF3E6; border-color: #F08328; }"
-        )
-        btn_routing.clicked.connect(self._open_routing_viewer)
-        hdr.addWidget(btn_routing)
         main_layout.addLayout(hdr)
 
         grid = QGridLayout()

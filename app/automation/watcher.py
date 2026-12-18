@@ -70,7 +70,11 @@ class RuleWatcher(QThread):
     def stop(self):
         """平滑停止监控线程"""
         self._is_running = False
-        self.wait(3000)
+        self.requestInterruption()
+        self.quit()
+        if not self.wait(400):
+            self.terminate()
+            self.wait(200)
 
     def _cleanup_old_cache(self, now: float):
         """定期清理过期的防回环缓存"""

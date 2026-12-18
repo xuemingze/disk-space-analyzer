@@ -8,7 +8,6 @@ from PySide6.QtCore import Qt, QSize, QTimer
 from PySide6.QtGui import QCloseEvent, QCursor
 
 from app.ui.home_view import HomeView
-from app.ui.organizer_view import OrganizerView
 from app.ui.settings_view import SettingsView
 from app.ui.automation import AutomationCenterView
 from app.ui.dedup import DedupMergeView
@@ -75,7 +74,7 @@ class MainWindow(QMainWindow):
         title_label = QLabel("空间全景")
         title_label.setObjectName("AppTitleLabel")
 
-        subtitle_label = QLabel("v2.0.7 · 智能空间治理")
+        subtitle_label = QLabel("v2.0.8 · 智能空间治理")
         subtitle_label.setObjectName("AppSubtitleLabel")
 
         brand_text_col.addWidget(title_label)
@@ -103,18 +102,7 @@ class MainWindow(QMainWindow):
         self.nav_btn_group.addButton(self.btn_nav_home)
         sidebar_layout.addWidget(self.btn_nav_home)
 
-        # 1.2 文件整理
-        self.btn_nav_organizer = QPushButton("  文件整理")
-        self.btn_nav_organizer.setProperty("class", "NavButton")
-        self.btn_nav_organizer.setIcon(get_svg_icon("organizer"))
-        self.btn_nav_organizer.setIconSize(icon_sz)
-        self.btn_nav_organizer.setCursor(QCursor(Qt.PointingHandCursor))
-        self.btn_nav_organizer.setCheckable(True)
-        self.btn_nav_organizer.clicked.connect(lambda: self.switch_view(1))
-        self.nav_btn_group.addButton(self.btn_nav_organizer)
-        sidebar_layout.addWidget(self.btn_nav_organizer)
-
-        # 1.3 可展开的「自动化中心」主导航
+        # 1.2 可展开的「自动化中心」主导航（含原「文件整理」子菜单）
         self.btn_nav_automation = QPushButton("  自动化中心 ▸")
         self.btn_nav_automation.setProperty("class", "NavButton")
         self.btn_nav_automation.setIcon(get_svg_icon("automation"))
@@ -144,15 +132,12 @@ class MainWindow(QMainWindow):
         self.btn_sub_quick.setIcon(get_svg_icon("bolt", size=14))
         self.btn_sub_cli = QPushButton(" 命令行与脚本")
         self.btn_sub_cli.setIcon(get_svg_icon("terminal", size=14))
-        self.btn_sub_ai_audit = QPushButton(" AI审查与拓扑路由")
-        self.btn_sub_ai_audit.setIcon(get_svg_icon("globe", size=14))
 
         self.sub_nav_btns = [
             (self.btn_sub_monitor, 0),
             (self.btn_sub_schedule, 1),
             (self.btn_sub_quick, 2),
             (self.btn_sub_cli, 3),
-            (self.btn_sub_ai_audit, 4),
         ]
 
         for btn, sub_idx in self.sub_nav_btns:
@@ -167,6 +152,42 @@ class MainWindow(QMainWindow):
         self.btn_sub_monitor.setChecked(True)
         self.sub_nav_container.setVisible(False)
         sidebar_layout.addWidget(self.sub_nav_container)
+
+        # 1.3 独立一级菜单「数据迁移」（含子菜单「迁移记录」）
+        self.btn_nav_migration = QPushButton("  数据迁移 ▸")
+        self.btn_nav_migration.setProperty("class", "NavButton")
+        self.btn_nav_migration.setIcon(get_svg_icon("bolt"))
+        self.btn_nav_migration.setIconSize(icon_sz)
+        self.btn_nav_migration.setCursor(QCursor(Qt.PointingHandCursor))
+        self.btn_nav_migration.setCheckable(True)
+        self.btn_nav_migration.clicked.connect(self._on_migration_nav_clicked)
+        self.nav_btn_group.addButton(self.btn_nav_migration)
+        sidebar_layout.addWidget(self.btn_nav_migration)
+
+        self.mig_sub_nav_container = QWidget()
+        self.mig_sub_nav_container.setStyleSheet("background: transparent;")
+        mig_sub_layout = QVBoxLayout(self.mig_sub_nav_container)
+        mig_sub_layout.setContentsMargins(0, 0, 0, 2)
+        mig_sub_layout.setSpacing(2)
+        self.mig_sub_btn_group = QButtonGroup(self)
+        self.mig_sub_btn_group.setExclusive(True)
+
+        self.btn_mig_sub_data = QPushButton(" 数据迁移")
+        self.btn_mig_sub_data.setIcon(get_svg_icon("bolt", size=14))
+        self.btn_mig_sub_rec = QPushButton(" 迁移记录")
+        self.btn_mig_sub_rec.setIcon(get_svg_icon("schedule", size=14))
+        self.mig_sub_nav_btns = [(self.btn_mig_sub_data, 0), (self.btn_mig_sub_rec, 1)]
+        for btn, m_idx in self.mig_sub_nav_btns:
+            btn.setProperty("class", "SubNavButton")
+            btn.setIconSize(sub_icon_sz)
+            btn.setCursor(QCursor(Qt.PointingHandCursor))
+            btn.setCheckable(True)
+            btn.clicked.connect(lambda _, idx=m_idx: self.switch_view(6, sub_index=idx))
+            self.mig_sub_btn_group.addButton(btn)
+            mig_sub_layout.addWidget(btn)
+        self.btn_mig_sub_data.setChecked(True)
+        self.mig_sub_nav_container.setVisible(False)
+        sidebar_layout.addWidget(self.mig_sub_nav_container)
 
         # 1.4 查重与融合
         self.btn_nav_dedup = QPushButton("  查重与融合")
@@ -224,7 +245,18 @@ class MainWindow(QMainWindow):
         self.app_sub_nav_container.setVisible(False)
         sidebar_layout.addWidget(self.app_sub_nav_container)
 
-        # 1.6 设置
+        # 1.7 新建一级菜单「归档中心」（承载快照与安全回滚）
+        self.btn_nav_archive_center = QPushButton("  归档中心")
+        self.btn_nav_archive_center.setProperty("class", "NavButton")
+        self.btn_nav_archive_center.setIcon(get_svg_icon("schedule"))
+        self.btn_nav_archive_center.setIconSize(icon_sz)
+        self.btn_nav_archive_center.setCursor(QCursor(Qt.PointingHandCursor))
+        self.btn_nav_archive_center.setCheckable(True)
+        self.btn_nav_archive_center.clicked.connect(lambda: self.switch_view(7))
+        self.nav_btn_group.addButton(self.btn_nav_archive_center)
+        sidebar_layout.addWidget(self.btn_nav_archive_center)
+
+        # 1.8 设置
         self.btn_nav_settings = QPushButton("  设置")
         self.btn_nav_settings.setProperty("class", "NavButton")
         self.btn_nav_settings.setIcon(get_svg_icon("settings"))
@@ -250,18 +282,42 @@ class MainWindow(QMainWindow):
         self.stacked_widget.setObjectName("MainContentArea")
 
         self.home_view = HomeView()
-        self.organizer_view = OrganizerView()
         self.automation_view = AutomationCenterView()
         self.dedup_view = DedupMergeView()
         self.app_manager_view = AppManagerView()
         self.settings_view = SettingsView()
 
-        self.stacked_widget.addWidget(self.home_view)         # 0
-        self.stacked_widget.addWidget(self.organizer_view)    # 1
-        self.stacked_widget.addWidget(self.automation_view)   # 2
-        self.stacked_widget.addWidget(self.dedup_view)        # 3
-        self.stacked_widget.addWidget(self.app_manager_view)  # 4
-        self.stacked_widget.addWidget(self.settings_view)     # 5
+        # 独立「数据迁移」一级菜单视图（0=数据迁移, 1=迁移记录）
+        from app.ui.components.migration_panels import AppDataMigrationPanel, MigrationRecordsPanel
+        self.migration_stack = QStackedWidget()
+        self.data_migration_panel = AppDataMigrationPanel(self)
+        self.migration_records_panel = MigrationRecordsPanel(self)
+        self.data_migration_panel.records_changed.connect(self.migration_records_panel.reload_records)
+        self.migration_records_panel.records_changed.connect(self.data_migration_panel.reload_data)
+        self.migration_stack.addWidget(self.data_migration_panel)
+        self.migration_stack.addWidget(self.migration_records_panel)
+
+        # 独立「归档中心」一级菜单视图（快照与安全回滚）
+        self.archive_center_view = QWidget()
+        ac_lay = QVBoxLayout(self.archive_center_view)
+        ac_lay.setContentsMargins(18, 18, 18, 18)
+        ac_lay.setSpacing(10)
+        ac_hdr = QHBoxLayout()
+        ac_title = QLabel("🗄️ 归档中心 · 快照与安全回滚")
+        ac_title.setStyleSheet("font-size: 22px; font-weight: 700; color: #18181B;")
+        ac_hdr.addWidget(ac_title)
+        ac_hdr.addStretch()
+        ac_lay.addLayout(ac_hdr)
+        ac_lay.addWidget(self.home_view.rollback_tab, 1)
+
+        self.stacked_widget.addWidget(self.home_view)            # 0
+        self.stacked_widget.addWidget(QWidget())                 # 1 (保留占位避免索引偏移)
+        self.stacked_widget.addWidget(self.automation_view)      # 2
+        self.stacked_widget.addWidget(self.dedup_view)           # 3
+        self.stacked_widget.addWidget(self.app_manager_view)     # 4
+        self.stacked_widget.addWidget(self.settings_view)        # 5
+        self.stacked_widget.addWidget(self.migration_stack)      # 6
+        self.stacked_widget.addWidget(self.archive_center_view)  # 7
 
         # 视图联动信号
         self.home_view.navigate_to_organizer.connect(self.navigate_to_organizer_with_path)
@@ -269,6 +325,12 @@ class MainWindow(QMainWindow):
         self.home_view.disk_summary_updated.connect(self.sidebar_footer.refresh_disk_usage)
 
         main_layout.addWidget(self.stacked_widget, 1)
+        QTimer.singleShot(5000, self._run_archive_ttl_cleanup_bg)
+
+    def _run_archive_ttl_cleanup_bg(self):
+        import threading
+        from app.core.archive_ttl_cleaner import cleanup_expired_archives
+        threading.Thread(target=cleanup_expired_archives, daemon=True, name="ArchiveTTLCleanup").start()
 
     def _refresh_sidebar_task_status(self):
         try:
@@ -281,10 +343,8 @@ class MainWindow(QMainWindow):
             pass
 
     def navigate_to_organizer_with_path(self, target_path: str = ""):
-        """从主控扫描直接无缝路由跳转至文件整理页，并同步目标路径"""
-        if target_path and os.path.exists(target_path):
-            self.organizer_view.dir_input.setText(target_path)
-        self.switch_view(1)
+        """从主控扫描无缝路由跳转至自动化中心-快速整理"""
+        self.switch_view(2, sub_index=2)
 
     def _on_automation_clicked(self):
         """点击自动化中心主按钮：切换视图并折叠/展开子菜单"""
@@ -308,15 +368,26 @@ class MainWindow(QMainWindow):
             self.btn_nav_app_mgr.setText("  应用管理 ▾")
             self.switch_view(4, sub_index=1)
 
+    def _on_migration_nav_clicked(self):
+        """点击数据迁移主按钮：切换视图并折叠/展开子菜单"""
+        if self.stacked_widget.currentIndex() == 6:
+            is_visible = self.mig_sub_nav_container.isVisible()
+            self.mig_sub_nav_container.setVisible(not is_visible)
+            self.btn_nav_migration.setText("  数据迁移 ▾" if not is_visible else "  数据迁移 ▸")
+        else:
+            self.mig_sub_nav_container.setVisible(True)
+            self.btn_nav_migration.setText("  数据迁移 ▾")
+            self.switch_view(6, sub_index=0)
+
     def switch_view(self, index: int, sub_index: int = None):
-        """路由切换主视图，支持联动自动化中心子页面"""
+        """路由切换主视图，支持联动自动化中心、应用管理与数据迁移子页面"""
         self.stacked_widget.setCurrentIndex(index)
         if index == 0:
             self.btn_nav_home.setChecked(True)
             if hasattr(self.home_view, "refresh_overview_metadata"):
                 self.home_view.refresh_overview_metadata()
         elif index == 1:
-            self.btn_nav_organizer.setChecked(True)
+            self.switch_view(2, sub_index=2)
         elif index == 2:
             self.btn_nav_automation.setChecked(True)
             self.sub_nav_container.setVisible(True)
@@ -337,10 +408,26 @@ class MainWindow(QMainWindow):
             self.btn_nav_app_mgr.setText("  应用管理 ▾")
             target_sub = 1 if sub_index is None else sub_index
             self.app_manager_view.switch_subpage(target_sub)
-            if 0 <= target_sub < len(self.app_sub_nav_btns):
-                self.app_sub_nav_btns[target_sub][0].setChecked(True)
+            for b, s_id in self.app_sub_nav_btns:
+                if s_id == target_sub:
+                    b.setChecked(True)
+                    break
         elif index == 5:
             self.btn_nav_settings.setChecked(True)
+        elif index == 6:
+            self.btn_nav_migration.setChecked(True)
+            self.mig_sub_nav_container.setVisible(True)
+            self.btn_nav_migration.setText("  数据迁移 ▾")
+            m_sub = 0 if sub_index is None else sub_index
+            self.migration_stack.setCurrentIndex(m_sub)
+            if m_sub == 0:
+                self.data_migration_panel.reload_data()
+                self.btn_mig_sub_data.setChecked(True)
+            else:
+                self.migration_records_panel.reload_records()
+                self.btn_mig_sub_rec.setChecked(True)
+        elif index == 7:
+            self.btn_nav_archive_center.setChecked(True)
 
     def open_task_manager(self):
         dlg = TaskManagerDialog(self)
@@ -381,5 +468,10 @@ class MainWindow(QMainWindow):
             else:
                 event.ignore()
         else:
+            self.hide()
+            if hasattr(self, "data_migration_panel"):
+                self.data_migration_panel.stop_workers()
+            if hasattr(self, "app_manager_view") and hasattr(self.app_manager_view, "data_migration_page"):
+                self.app_manager_view.data_migration_page.stop_workers()
             AutomationManager.get_instance().stop_services()
             event.accept()
